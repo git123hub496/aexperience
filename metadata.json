@@ -1,0 +1,6 @@
+{
+  "name": "Aexperience",
+  "description": "Camera-wrapping black Dynamic Notch with blurred transparent glass panels, music & notification controls, and bezel-stretching volume HUD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
