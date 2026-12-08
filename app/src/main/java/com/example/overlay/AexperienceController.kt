@@ -1,12 +1,14 @@
 package com.example.overlay
 
 import android.content.Context
+import android.content.ComponentName
 import android.net.Uri
 import android.provider.Settings
 import com.example.audio.AexperienceAudioEngine
 import com.example.audio.MusicState
 import com.example.data.AexperienceConfig
 import com.example.data.AexperiencePreferencesRepository
+import com.example.media.ExternalMediaMonitor
 import com.example.system.BatterySnapshot
 import com.example.system.SystemTelemetryMonitor
 import com.example.system.VolumeSnapshot
@@ -37,6 +39,18 @@ class AexperienceController private constructor(private val appContext: Context)
     private val prefsRepo = AexperiencePreferencesRepository(appContext)
     private val audioEngine = AexperienceAudioEngine(appContext, scope)
     private val telemetry = SystemTelemetryMonitor(appContext)
+    private val externalMedia = ExternalMediaMonitor(appContext, scope)
+
+    private val _appInForeground = MutableStateFlow(false)
+    val appInForeground: StateFlow<Boolean> = _appInForeground
+
+    private val _hasMediaAccess = MutableStateFlow(externalMedia.hasAccess())
+    private val _hasKeyAccess = MutableStateFlow(isKeyServiceEnabled())
+
+    // Music from other apps wins whenever it exists, unless the built-in player is the one making sound.
+    private val musicFlow = combine(audioEngine.musicState, externalMedia.state) { internal, external ->
+        if (external != null && (external.isPlaying || !internal.isPlaying)) external else internal
+    }
 
     private val _notifications = MutableStateFlow<List<NotchNotificationItem>>(emptyList())
     private val _timer = MutableStateFlow(LiveTimerState())
@@ -56,7 +70,7 @@ class AexperienceController private constructor(private val appContext: Context)
 
     private val baseStateFlow = combine(
         prefsRepo.configFlow,
-        audioEngine.musicState,
+        musicFlow,
         telemetry.volume,
         telemetry.battery,
         _timer,
@@ -84,10 +98,13 @@ class AexperienceController private constructor(private val appContext: Context)
         listOf(notifications, expanded, volumeStretch, flags, locatorTarget)
     }
 
+    private val accessFlow = combine(_hasMediaAccess, _hasKeyAccess) { media, keys -> media to keys }
+
     val uiState: StateFlow<AexperienceUiState> = combine(
         baseStateFlow,
         dynamicStateFlow,
-    ) { base, dynamic ->
+        accessFlow,
+    ) { base, dynamic, access ->
         val (config, music, systemTriple) = base
         val (volume, battery, timer) = systemTriple
         @Suppress("UNCHECKED_CAST")
@@ -108,6 +125,8 @@ class AexperienceController private constructor(private val appContext: Context)
             isOverlayActive = flags[3],
             isLocatingVolumeButton = flags[4],
             locatorTarget = dynamic[4] as LocatorTargetButton,
+            hasMediaAccess = access.first,
+            hasKeyAccess = access.second,
         )
     }.stateIn(
         scope = scope,
@@ -120,6 +139,7 @@ class AexperienceController private constructor(private val appContext: Context)
 
     init {
         telemetry.start()
+        externalMedia.start()
         seedInitialNotification()
         observeExternalVolumeChanges()
     }
@@ -219,20 +239,39 @@ class AexperienceController private constructor(private val appContext: Context)
         _isNotchExpanded.value = false
     }
 
+    private fun controllingExternal(): Boolean {
+        val external = externalMedia.state.value ?: return false
+        return external.isPlaying || !audioEngine.musicState.value.isPlaying
+    }
+
     fun togglePlayPause() {
-        audioEngine.togglePlayPause()
+        if (controllingExternal()) externalMedia.togglePlayPause() else audioEngine.togglePlayPause()
     }
 
     fun nextTrack() {
-        audioEngine.nextTrack()
+        if (controllingExternal()) externalMedia.next() else audioEngine.nextTrack()
     }
 
     fun previousTrack() {
-        audioEngine.previousTrack()
+        if (controllingExternal()) externalMedia.previous() else audioEngine.previousTrack()
     }
 
     fun seekAudio(fraction: Float) {
-        audioEngine.seekToFraction(fraction)
+        if (controllingExternal()) externalMedia.seekToFraction(fraction) else audioEngine.seekToFraction(fraction)
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        _appInForeground.value = inForeground
+    }
+
+    private fun isKeyServiceEnabled(): Boolean {
+        if (AexperienceAccessibilityService.isConnected) return true
+        val enabled = Settings.Secure.getString(
+            appContext.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+        val component = ComponentName(appContext, AexperienceAccessibilityService::class.java)
+        return enabled.contains(component.flattenToString()) || enabled.contains(component.flattenToShortString())
     }
 
     fun loadExternalAudio(uri: Uri) {
@@ -303,6 +342,9 @@ class AexperienceController private constructor(private val appContext: Context)
     fun refreshPermissions() {
         _hasNotifPerm.value = telemetry.hasNotificationPermission()
         _hasOverlayPerm.value = Settings.canDrawOverlays(appContext)
+        _hasMediaAccess.value = externalMedia.hasAccess()
+        _hasKeyAccess.value = isKeyServiceEnabled()
+        externalMedia.start()
     }
 
     fun setOverlayServiceActive(active: Boolean) {

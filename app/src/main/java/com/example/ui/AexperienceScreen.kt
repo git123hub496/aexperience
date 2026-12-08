@@ -175,6 +175,22 @@ fun AexperienceScreen(
                     },
                 )
 
+                FullControlGlassCard(
+                    state = state,
+                    onOpenMediaAccess = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                    onOpenKeyAccess = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                )
+
                 MusicGlassCard(
                     state = state,
                     onTogglePlayPause = viewModel::togglePlayPause,
@@ -268,6 +284,66 @@ private fun stopNotchOverlayService(context: Context) {
         action = NotchOverlayService.ACTION_STOP
     }
     context.startService(intent)
+}
+
+@Composable
+private fun FullControlGlassCard(
+    state: AexperienceUiState,
+    onOpenMediaAccess: () -> Unit,
+    onOpenKeyAccess: () -> Unit,
+) {
+    BlurredGlassCard(
+        accentGlow = Color.White,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = stringResource(R.string.section_full_control),
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+            )
+            Text(
+                text = stringResource(R.string.full_control_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BlurredGlassPill(
+                    onClick = onOpenMediaAccess,
+                    selected = state.hasMediaAccess,
+                    accentColor = Color.White,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("music_access_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_music_access) +
+                            if (state.hasMediaAccess) " · " + stringResource(R.string.action_enabled) else "",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
+                BlurredGlassPill(
+                    onClick = onOpenKeyAccess,
+                    selected = state.hasKeyAccess,
+                    accentColor = Color.White,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("key_access_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_button_access) +
+                            if (state.hasKeyAccess) " · " + stringResource(R.string.action_enabled) else "",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

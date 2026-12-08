@@ -69,6 +69,8 @@ data class AexperienceUiState(
     val isOverlayActive: Boolean = false,
     val isLocatingVolumeButton: Boolean = false,
     val locatorTarget: LocatorTargetButton = LocatorTargetButton.VOLUME,
+    val hasMediaAccess: Boolean = false,
+    val hasKeyAccess: Boolean = false,
 ) {
     val activeNotification: NotchNotificationItem?
         get() = notifications.firstOrNull()

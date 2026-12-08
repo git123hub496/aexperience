@@ -322,7 +322,7 @@ fun CameraNotchPill(
     val notchShape = RoundedCornerShape(cornerDp)
     val trackAccent = Color(state.music.currentTrack.accentHex)
     val activeGlow = when {
-        state.volumeStretch.visible -> GlacialCyan
+        state.volumeStretch.visible -> Color.White
         state.activeNotification?.kind == NotchNotificationKind.CALL -> EmeraldLive
         state.activeNotification != null -> AmberAlert
         state.music.isPlaying -> trackAccent

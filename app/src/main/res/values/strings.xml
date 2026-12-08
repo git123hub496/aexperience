@@ -38,4 +38,10 @@
     <string name="locate_volume_prompt">Tap or drag along the edge next to your physical button, or press Volume</string>
     <string name="action_done">Done</string>
     <string name="notifications_empty">No active alerts in the notch</string>
+    <string name="a11y_service_description">Lets Aexperience handle the volume buttons so the stock volume panel does not appear on top of the notch volume display.</string>
+    <string name="section_full_control">Full Control</string>
+    <string name="full_control_hint">Music from any app in the notch, and the volume buttons replace the stock volume panel</string>
+    <string name="action_music_access">Music Access</string>
+    <string name="action_button_access">Volume Keys</string>
+    <string name="action_enabled">On</string>
 </resources>

@@ -47,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -73,8 +74,8 @@ class NotchOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     private lateinit var windowManager: WindowManager
     private lateinit var controller: AexperienceController
-    private var overlayContainer: FrameLayout? = null
-    private var overlayParams: WindowManager.LayoutParams? = null
+    private var notchHost: NotchWindowHost<NotchOverlayService>? = null
+    private var connectedJob: Job? = null
     private var volumeOverlayView: ComposeView? = null
     private var volumeObserveJob: Job? = null
     private var volumeDetachJob: Job? = null
@@ -88,10 +89,23 @@ class NotchOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         controller = AexperienceController.getInstance(applicationContext)
+        notchHost = NotchWindowHost(
+            context = this,
+            windowManager = windowManager,
+            owner = this,
+            controller = controller,
+            windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            },
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            BootPrefs.setOverlayEnabled(this, false)
             stopOverlayAndSelf()
             return START_NOT_STICKY
         }
@@ -102,27 +116,48 @@ class NotchOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         }
 
         startForegroundWithType()
-        attachOverlayIfNeeded()
+        BootPrefs.setOverlayEnabled(this, true)
+        observeWhoDrawsNotch()
         observeVolumeOverlayVisibility()
         controller.setOverlayServiceActive(true)
         return START_STICKY
     }
 
+    // Only this service draws the HUD when the accessibility service is off. When it is on, the
+    // accessibility service draws it (above system UI), so we stay out of the way. Never inside the app.
+    private fun shouldShowFallbackHud(): Boolean =
+        controller.uiState.value.volumeStretch.visible &&
+            !controller.appInForeground.value &&
+            !AexperienceAccessibilityService.isConnected
+
+    // The accessibility service draws the notch when it is on (works on the lock screen).
+    // This service only draws it as a fallback, so the two never overlap.
+    private fun observeWhoDrawsNotch() {
+        if (connectedJob != null) return
+        connectedJob = serviceScope.launch {
+            AexperienceAccessibilityService.connectedFlow.collect { a11yOn ->
+                if (a11yOn) notchHost?.detach() else notchHost?.attach()
+            }
+        }
+    }
+
     private fun observeVolumeOverlayVisibility() {
         if (volumeObserveJob != null) return
         volumeObserveJob = serviceScope.launch {
-            controller.uiState
-                .map { it.volumeStretch.visible }
+            combine(
+                controller.uiState.map { it.volumeStretch.visible },
+                controller.appInForeground,
+                controller.uiState.map { it.hasKeyAccess },
+            ) { visible, inApp, _ -> visible && !inApp && !AexperienceAccessibilityService.isConnected }
                 .distinctUntilChanged()
-                .collect { visible ->
-                    if (visible) {
-                        volumeDetachJob?.cancel()
+                .collect { show ->
+                    volumeDetachJob?.cancel()
+                    if (show) {
                         attachVolumeStretchOverlayIfNeeded()
                     } else {
-                        volumeDetachJob?.cancel()
                         volumeDetachJob = serviceScope.launch {
                             delay(340L)
-                            if (!controller.uiState.value.volumeStretch.visible) {
+                            if (!shouldShowFallbackHud()) {
                                 removeVolumeStretchOverlay()
                             }
                         }
@@ -200,209 +235,6 @@ class NotchOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         }
     }
 
-    private fun attachOverlayIfNeeded() {
-        if (overlayContainer != null) return
-
-        val metrics = detectOverlayWindowMetrics()
-        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            layoutType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = metrics.defaultCenterXPx - (metrics.initialWidthPx / 2)
-            y = metrics.topPx
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                fitInsetsTypes = 0
-            }
-        }
-
-        val container = object : FrameLayout(this) {
-            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-                if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE &&
-                    controller.uiState.value.isNotchExpanded
-                ) {
-                    controller.collapseNotch()
-                }
-                return super.dispatchTouchEvent(ev)
-            }
-        }.apply {
-            setViewTreeLifecycleOwner(this@NotchOverlayService)
-            setViewTreeSavedStateRegistryOwner(this@NotchOverlayService)
-        }
-
-        val composeView = ComposeView(this).apply {
-            setViewTreeLifecycleOwner(this@NotchOverlayService)
-            setViewTreeSavedStateRegistryOwner(this@NotchOverlayService)
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setContent {
-                AexperienceTheme {
-                    val state by controller.uiState.collectAsStateWithLifecycle()
-                    val density = LocalDensity.current
-                    val screenWidthDp = with(density) { metrics.screenWidthPx.toDp() }
-                    val cutoutWidthDp = with(density) { metrics.cutoutWidthPx.toDp() }
-                    val cutoutHeightDp = with(density) { metrics.cutoutHeightPx.toDp() }
-                    val cutoutTopDp = with(density) { metrics.topPx.toDp() }
-                    val cutoutCenterXDp = with(density) { metrics.defaultCenterXPx.toDp() }
-
-                    val target = computeNotchDimensions(
-                        state = state,
-                        cutoutWidthDp = cutoutWidthDp,
-                        cutoutHeightDp = cutoutHeightDp,
-                        hasHardwareCutout = metrics.hasHardwareCutout,
-                        maxScreenWidthDp = screenWidthDp,
-                    )
-
-                    val animatedWidth by animateDpAsState(
-                        targetValue = target.widthDp,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                        label = "svc_notch_width",
-                    )
-                    val animatedHeight by animateDpAsState(
-                        targetValue = target.heightDp,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                        label = "svc_notch_height",
-                    )
-                    val animatedCorner by animateDpAsState(
-                        targetValue = target.cornerDp,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                        ),
-                        label = "svc_notch_corner",
-                    )
-
-                    val touchWidth = if (state.isNotchExpanded) animatedWidth else maxOf(animatedWidth, 124.dp)
-                    val desiredCenterX = cutoutCenterXDp + state.config.notchOffsetXDp.dp
-                    val leftDp = (desiredCenterX - touchWidth / 2f).coerceIn(
-                        8.dp,
-                        (screenWidthDp - touchWidth - 8.dp).coerceAtLeast(8.dp),
-                    )
-                    val topDp = (cutoutTopDp - 2.dp + state.config.notchOffsetYDp.dp).coerceAtLeast(2.dp)
-                    val newX = with(density) { leftDp.toPx() }.roundToInt()
-                    val newY = with(density) { topDp.toPx() }.roundToInt()
-
-                    LaunchedEffect(newX, newY, state.isNotchExpanded) {
-                        params.x = newX
-                        params.y = newY
-                        runCatching {
-                            if (container.isAttachedToWindow) {
-                                windowManager.updateViewLayout(container, params)
-                            }
-                        }
-                    }
-
-                    CameraNotchPill(
-                        state = state,
-                        widthDp = animatedWidth,
-                        heightDp = animatedHeight,
-                        cornerDp = animatedCorner,
-                        cutoutWidthDp = cutoutWidthDp,
-                        onToggleExpand = controller::toggleNotchExpanded,
-                        onCollapse = controller::collapseNotch,
-                        onTogglePlayPause = controller::togglePlayPause,
-                        onNextTrack = controller::nextTrack,
-                        onPreviousTrack = controller::previousTrack,
-                        onSeekAudio = controller::seekAudio,
-                        onDismissNotification = controller::dismissNotification,
-                        onToggleTimer = controller::toggleTimer,
-                        onVolumeAdjust = { up ->
-                            controller.onHardwareVolumeKeyDown(up)
-                            controller.onHardwareVolumeKeyUp(up)
-                        },
-                        onOpenApp = {
-                            controller.collapseNotch()
-                            val openIntent = Intent(this@NotchOverlayService, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            }
-                            startActivity(openIntent)
-                        },
-                    )
-                }
-            }
-        }
-
-        container.addView(composeView)
-        overlayParams = params
-        overlayContainer = container
-        runCatching { windowManager.addView(container, params) }
-    }
-
-    private data class OverlayWindowMetrics(
-        val screenWidthPx: Int,
-        val defaultCenterXPx: Int,
-        val topPx: Int,
-        val cutoutWidthPx: Int,
-        val cutoutHeightPx: Int,
-        val initialWidthPx: Int,
-        val hasHardwareCutout: Boolean,
-    )
-
-    private fun detectOverlayWindowMetrics(): OverlayWindowMetrics {
-        val densityPx = resources.displayMetrics.density
-        val fallbackWidth = resources.displayMetrics.widthPixels
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val winMetrics = windowManager.currentWindowMetrics
-            val screenWidth = winMetrics.bounds.width().coerceAtLeast(fallbackWidth)
-            val cutout = winMetrics.windowInsets.displayCutout
-            val topRect = cutout?.boundingRects?.minByOrNull { it.top }
-            if (topRect != null && topRect.width() > 0 && topRect.height() > 0) {
-                return OverlayWindowMetrics(
-                    screenWidthPx = screenWidth,
-                    defaultCenterXPx = (topRect.left + topRect.right) / 2,
-                    topPx = topRect.top.coerceAtLeast((4f * densityPx).roundToInt()),
-                    cutoutWidthPx = topRect.width(),
-                    cutoutHeightPx = topRect.height(),
-                    initialWidthPx = maxOf(topRect.width() + (16f * densityPx).roundToInt(), (124f * densityPx).roundToInt()),
-                    hasHardwareCutout = true,
-                )
-            }
-            return OverlayWindowMetrics(
-                screenWidthPx = screenWidth,
-                defaultCenterXPx = screenWidth / 2,
-                topPx = (10f * densityPx).roundToInt(),
-                cutoutWidthPx = (24f * densityPx).roundToInt(),
-                cutoutHeightPx = (24f * densityPx).roundToInt(),
-                initialWidthPx = (124f * densityPx).roundToInt(),
-                hasHardwareCutout = false,
-            )
-        }
-
-        return OverlayWindowMetrics(
-            screenWidthPx = fallbackWidth,
-            defaultCenterXPx = fallbackWidth / 2,
-            topPx = (10f * densityPx).roundToInt(),
-            cutoutWidthPx = (24f * densityPx).roundToInt(),
-            cutoutHeightPx = (24f * densityPx).roundToInt(),
-            initialWidthPx = (124f * densityPx).roundToInt(),
-            hasHardwareCutout = false,
-        )
-    }
-
     private fun ensureOverlayChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -443,26 +275,19 @@ class NotchOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     private fun stopOverlayAndSelf() {
         controller.setOverlayServiceActive(false)
-        removeOverlayView()
+        notchHost?.detach()
         removeVolumeStretchOverlay()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
-    }
-
-    private fun removeOverlayView() {
-        overlayContainer?.let { view ->
-            runCatching { windowManager.removeViewImmediate(view) }
-        }
-        overlayContainer = null
-        overlayParams = null
     }
 
     override fun onDestroy() {
         controller.setOverlayServiceActive(false)
         volumeObserveJob?.cancel()
         volumeDetachJob?.cancel()
+        connectedJob?.cancel()
         serviceScope.cancel()
-        removeOverlayView()
+        notchHost?.detach()
         removeVolumeStretchOverlay()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)

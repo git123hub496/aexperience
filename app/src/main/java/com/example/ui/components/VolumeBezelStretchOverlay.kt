@@ -273,8 +273,8 @@ fun VolumeBezelStretchOverlay(
             val rimAlpha = (0.24f + stretchStrength * 0.55f).coerceIn(0.24f, 0.92f)
             val rimBrush = Brush.radialGradient(
                 colors = listOf(
-                    GlacialCyan.copy(alpha = rimAlpha),
-                    SapphirePulse.copy(alpha = rimAlpha * 0.6f),
+                    Color.White.copy(alpha = rimAlpha),
+                    Color.White.copy(alpha = rimAlpha * 0.6f),
                     Color.White.copy(alpha = 0.14f),
                 ),
                 center = Offset(
@@ -298,21 +298,21 @@ fun VolumeBezelStretchOverlay(
             val powerActive = stretchEvent.visible && stretchEvent.button == BezelVolumeButton.POWER
 
             drawLine(
-                color = if (upActive) GlacialCyan else Color.White.copy(alpha = 0.42f),
+                color = if (upActive) Color.White else Color.White.copy(alpha = 0.42f),
                 start = Offset(volumeTickX, upButtonY - 16.dp.toPx()),
                 end = Offset(volumeTickX, upButtonY + 16.dp.toPx()),
                 strokeWidth = if (upActive) 3.dp.toPx() else 2.dp.toPx(),
                 cap = StrokeCap.Round,
             )
             drawLine(
-                color = if (downActive) GlacialCyan else Color.White.copy(alpha = 0.42f),
+                color = if (downActive) Color.White else Color.White.copy(alpha = 0.42f),
                 start = Offset(volumeTickX, downButtonY - 16.dp.toPx()),
                 end = Offset(volumeTickX, downButtonY + 16.dp.toPx()),
                 strokeWidth = if (downActive) 3.dp.toPx() else 2.dp.toPx(),
                 cap = StrokeCap.Round,
             )
             drawLine(
-                color = if (powerActive) ElectricViolet else Color.White.copy(alpha = 0.28f),
+                color = if (powerActive) Color.White else Color.White.copy(alpha = 0.28f),
                 start = Offset(powerTickX, powerButtonY - 12.dp.toPx()),
                 end = Offset(powerTickX, powerButtonY + 12.dp.toPx()),
                 strokeWidth = if (powerActive) 3.dp.toPx() else 2.dp.toPx(),
@@ -423,14 +423,14 @@ private fun BlurredGlassVolumeHud(
     isMuted: Boolean,
 ) {
     val hudShape = RoundedCornerShape(28.dp)
-    val accentColor = if (isMuted) CrimsonMute else GlacialCyan
+    val accentColor = Color.White
 
     Box(
         modifier = Modifier
             .width(66.dp)
             .height(172.dp)
             .clip(hudShape)
-            .background(GlassTintDark.copy(alpha = 0.42f))
+            .background(Color.Black.copy(alpha = 0.90f))
             .testTag("volume_glass_hud"),
     ) {
         val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -517,7 +517,7 @@ private fun BlurredGlassVolumeHud(
                         else -> Icons.AutoMirrored.Rounded.VolumeUp
                     },
                     contentDescription = null,
-                    tint = if (isMuted) CrimsonMute else TextSecondary,
+                    tint = TextPrimary,
                     modifier = Modifier.size(18.dp),
                 )
             }

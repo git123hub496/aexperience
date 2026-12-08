@@ -10,6 +10,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.example.overlay.AexperienceController
 import com.example.ui.AexperienceScreen
 import com.example.ui.theme.AexperienceTheme
 import com.example.viewmodel.AexperienceViewModel
@@ -35,6 +36,16 @@ class MainActivity : ComponentActivity() {
                 AexperienceScreen(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AexperienceController.getInstance(this).setAppInForeground(true)
+    }
+
+    override fun onStop() {
+        AexperienceController.getInstance(this).setAppInForeground(false)
+        super.onStop()
     }
 
     override fun onResume() {
