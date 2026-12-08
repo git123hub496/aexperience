@@ -128,6 +128,11 @@ class ExternalMediaMonitor(
             positionMs = currentPosition(pb, duration),
             durationMs = duration,
             isPreparing = false,
+            artwork = meta?.let {
+                it.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                    ?: it.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                    ?: it.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            },
         )
 
         if (playing) startTicker() else tickerJob?.cancel()

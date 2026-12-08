@@ -38,6 +38,7 @@ data class MusicState(
     val positionMs: Long = 0L,
     val durationMs: Long = 18000L,
     val isPreparing: Boolean = false,
+    val artwork: android.graphics.Bitmap? = null,
 ) {
     val currentTrack: AudioTrackItem
         get() = tracks.getOrElse(currentIndex) { tracks.first() }

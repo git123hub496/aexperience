@@ -1,6 +1,20 @@
 package com.example.ui.components
 
 import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -18,7 +32,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -59,10 +72,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -72,7 +81,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -180,16 +188,12 @@ fun computeNotchDimensions(
         26.dp
     }
 
-    val liveWidth = (158.dp + config.notchExtraWidthDp.dp).coerceIn(136.dp, (maxScreenWidthDp - 32.dp).coerceAtLeast(136.dp))
+    val liveBase = if (state.music.isPlaying) 214.dp else 158.dp
+    val liveWidth = (liveBase + config.notchExtraWidthDp.dp).coerceIn(136.dp, (maxScreenWidthDp - 32.dp).coerceAtLeast(136.dp))
     val liveHeight = maxOf(30.dp, idleHeight + 4.dp)
 
-    val expandedWidth = (maxScreenWidthDp - 28.dp).coerceIn(248.dp, 304.dp)
-    val hasExpandedNotif = state.activeNotification != null
-    val expandedHeight = when {
-        state.music.isPlaying && hasExpandedNotif -> 196.dp
-        state.music.isPlaying || hasExpandedNotif -> 178.dp
-        else -> 160.dp
-    }
+    val expandedWidth = (maxScreenWidthDp - 28.dp).coerceIn(248.dp, 340.dp)
+    val expandedHeight = if (state.activeNotification != null) 236.dp else 190.dp
 
     return when {
         state.isNotchExpanded -> NotchTargetDimensions(expandedWidth, expandedHeight, 28.dp)
@@ -321,14 +325,7 @@ fun CameraNotchPill(
     val haptics = LocalHapticFeedback.current
     val notchShape = RoundedCornerShape(cornerDp)
     val trackAccent = Color(state.music.currentTrack.accentHex)
-    val activeGlow = when {
-        state.volumeStretch.visible -> Color.White
-        state.activeNotification?.kind == NotchNotificationKind.CALL -> EmeraldLive
-        state.activeNotification != null -> AmberAlert
-        state.music.isPlaying -> trackAccent
-        state.battery.isCharging -> EmeraldLive
-        else -> Color.White.copy(alpha = 0.35f)
-    }
+    val activeGlow = Color.White.copy(alpha = 0.35f)
 
     val glowAlpha by animateFloatAsState(
         targetValue = if (state.hasLiveActivity || state.isNotchExpanded) 0.58f else 0.22f,
@@ -392,29 +389,6 @@ fun CameraNotchPill(
                     shape = notchShape,
                 ),
         ) {
-        if (state.isNotchExpanded) {
-            val glassBgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier
-                    .matchParentSize()
-                    .blur(24.dp, BlurredEdgeTreatment.Rectangle)
-            } else {
-                Modifier.matchParentSize()
-            }
-            Box(
-                modifier = glassBgModifier.background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            activeGlow.copy(alpha = 0.24f),
-                            GlassTintDark.copy(alpha = 0.48f),
-                            NotchPureBlack.copy(alpha = 0.88f),
-                        ),
-                        center = Offset(100f, 32f),
-                        radius = 480f,
-                    ),
-                ),
-            )
-        }
-
         AnimatedContent(
             targetState = state.isNotchExpanded,
             transitionSpec = {
@@ -448,6 +422,47 @@ fun CameraNotchPill(
     }
 }
 
+private val NotchGray = Color(0xFF8E8E93)
+
+private fun formatMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    return "%d:%02d".format(totalSec / 60, totalSec % 60)
+}
+
+@Composable
+private fun AlbumArt(
+    artwork: android.graphics.Bitmap?,
+    size: Dp,
+    corner: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(corner)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(Color(0xFF2C2C2E)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (artwork != null) {
+            val image = remember(artwork) { artwork.asImageBitmap() }
+            Image(
+                bitmap = image,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = NotchGray,
+                modifier = Modifier.size(size * 0.5f),
+            )
+        }
+    }
+}
+
 @Composable
 private fun CompactNotchContent(
     state: AexperienceUiState,
@@ -455,7 +470,7 @@ private fun CompactNotchContent(
     cutoutWidthDp: Dp,
 ) {
     if (!state.hasLiveActivity) {
-        // Ultra-compact camera-wrapping mode: pure black pill hugging just the camera lens
+        // Idle: plain black pill hugging just the camera
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
@@ -470,10 +485,11 @@ private fun CompactNotchContent(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
+        // Left of the camera
         Box(
             modifier = Modifier.weight(1f),
             contentAlignment = Alignment.CenterStart,
@@ -487,12 +503,12 @@ private fun CompactNotchContent(
                             else -> Icons.AutoMirrored.Rounded.VolumeUp
                         },
                         contentDescription = null,
-                        tint = GlacialCyan,
+                        tint = Color.White,
                         modifier = Modifier.size(14.dp),
                     )
                 }
                 state.music.isPlaying -> {
-                    AudioSpectrumBars(color = trackAccent, active = true)
+                    AlbumArt(artwork = state.music.artwork, size = 20.dp, corner = 6.dp)
                 }
                 state.activeNotification != null -> {
                     val notif = state.activeNotification!!
@@ -511,7 +527,7 @@ private fun CompactNotchContent(
                     Icon(
                         imageVector = Icons.Rounded.Timer,
                         contentDescription = null,
-                        tint = GlacialCyan,
+                        tint = Color.White,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -524,6 +540,7 @@ private fun CompactNotchContent(
                 .size(width = cutoutWidthDp.coerceIn(18.dp, 26.dp), height = 18.dp),
         )
 
+        // Right of the camera
         Box(
             modifier = Modifier.weight(1f),
             contentAlignment = Alignment.CenterEnd,
@@ -533,7 +550,7 @@ private fun CompactNotchContent(
                     Text(
                         text = "${state.volume.percent}%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = GlacialCyan,
+                        color = Color.White,
                         maxLines = 1,
                     )
                 }
@@ -541,18 +558,12 @@ private fun CompactNotchContent(
                     Text(
                         text = state.timer.formatted,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GlacialCyan,
+                        color = Color.White,
                         maxLines = 1,
                     )
                 }
                 state.music.isPlaying -> {
-                    Text(
-                        text = state.music.currentTrack.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    AudioSpectrumBars(color = Color.White, active = true)
                 }
                 state.activeNotification != null -> {
                     Text(
@@ -582,277 +593,192 @@ private fun ExpandedNotchContent(
     onVolumeAdjust: ((Boolean) -> Unit)? = null,
     onOpenApp: (() -> Unit)? = null,
 ) {
+    val music = state.music
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 30.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        state.activeNotification?.let { notif ->
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF1C1C1E))
+                    .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                CameraLensHousing(modifier = Modifier.size(18.dp))
-                Text(
-                    text = "Aexperience",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (onOpenApp != null) {
-                    BlurredGlassPill(
-                        accentColor = GlacialCyan,
-                        onClick = onOpenApp,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_open_app),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextPrimary,
-                        )
-                    }
-                }
-
-                BlurredGlassPill(
-                    accentColor = if (state.battery.isCharging) EmeraldLive else GlacialCyan,
-                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 3.dp),
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${state.battery.levelPercent}%",
+                        text = notif.sender,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = notif.body,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (state.battery.isCharging) EmeraldLive else TextPrimary,
+                        color = NotchGray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-
                 IconButton(
-                    onClick = onCollapse,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("notch_collapse_button"),
+                    onClick = { onDismissNotification(notif.id) },
+                    modifier = Modifier.size(28.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.cd_close_island),
-                        tint = TextSecondary,
-                        modifier = Modifier.size(16.dp),
+                        contentDescription = stringResource(R.string.cd_dismiss_notification),
+                        tint = NotchGray,
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
         }
 
-        state.activeNotification?.let { notif ->
-            BlurredGlassPill(
-                cornerRadius = 14.dp,
-                accentColor = if (notif.kind == NotchNotificationKind.CALL) EmeraldLive else AmberAlert,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = notif.sender,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = notif.body,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(
-                        onClick = { onDismissNotification(notif.id) },
-                        modifier = Modifier.size(26.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.cd_dismiss_notification),
-                            tint = TextSecondary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
-        }
-
+        // Art, title, artist, live bars
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    trackAccent.copy(alpha = 0.55f),
-                                    SapphirePulse.copy(alpha = 0.35f),
-                                ),
-                            ),
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = TextPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.music.currentTrack.title,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = state.music.currentTrack.artist,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onPreviousTrack,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .testTag("notch_prev_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = stringResource(R.string.cd_previous_track),
-                        tint = TextPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .testTag("notch_play_pause_button"),
-                ) {
-                    Icon(
-                        imageVector = if (state.music.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.cd_play_pause),
-                        tint = TextPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-
-                IconButton(
-                    onClick = onNextTrack,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .testTag("notch_next_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = stringResource(R.string.cd_next_track),
-                        tint = TextPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Slider(
-                value = state.music.progressFraction,
-                onValueChange = onSeekAudio,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(18.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = TextPrimary,
-                    activeTrackColor = trackAccent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.16f),
-                ),
+            AlbumArt(
+                artwork = music.artwork,
+                size = 56.dp,
+                corner = 14.dp,
+                modifier = if (onOpenApp != null) Modifier.clickable { onOpenApp() } else Modifier,
             )
-
-            if (onVolumeAdjust != null) {
-                IconButton(
-                    onClick = { onVolumeAdjust(false) },
-                    modifier = Modifier.size(26.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeDown,
-                        contentDescription = stringResource(R.string.cd_volume_down),
-                        tint = TextSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${state.volume.percent}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = GlacialCyan,
+                    text = music.currentTrack.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                IconButton(
-                    onClick = { onVolumeAdjust(true) },
-                    modifier = Modifier.size(26.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = stringResource(R.string.cd_volume_up),
-                        tint = TextSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-
-            BlurredGlassPill(
-                selected = state.timer.isRunning,
-                accentColor = GlacialCyan,
-                onClick = onToggleTimer,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            ) {
                 Text(
-                    text = state.timer.formatted,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextPrimary,
+                    text = music.currentTrack.artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = NotchGray,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (music.isPlaying) {
+                AudioSpectrumBars(color = NotchGray, active = true)
+            }
+        }
+
+        // Progress bar with elapsed / remaining
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = formatMs(music.positionMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = NotchGray,
+            )
+            NotchProgressBar(
+                fraction = music.progressFraction,
+                onSeek = onSeekAudio,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (music.durationMs > 0L) "-" + formatMs(music.durationMs - music.positionMs) else "--:--",
+                style = MaterialTheme.typography.labelSmall,
+                color = NotchGray,
+            )
+        }
+
+        // Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            IconButton(
+                onClick = onPreviousTrack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("notch_prev_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FastRewind,
+                    contentDescription = stringResource(R.string.cd_previous_track),
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+            IconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier
+                    .size(52.dp)
+                    .testTag("notch_play_pause_button"),
+            ) {
+                Icon(
+                    imageVector = if (music.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.cd_play_pause),
+                    tint = Color.White,
+                    modifier = Modifier.size(42.dp),
+                )
+            }
+            IconButton(
+                onClick = onNextTrack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("notch_next_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FastForward,
+                    contentDescription = stringResource(R.string.cd_next_track),
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun NotchProgressBar(
+    fraction: Float,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var widthPx by remember { mutableStateOf(1f) }
+    Box(
+        modifier = modifier
+            .height(24.dp)
+            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset -> onSeek((offset.x / widthPx).coerceIn(0f, 1f)) }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, _ ->
+                    onSeek((change.position.x / widthPx).coerceIn(0f, 1f))
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xFF3A3A3C)),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .height(5.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White),
+        )
     }
 }
 
