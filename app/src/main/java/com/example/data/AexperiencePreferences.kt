@@ -24,6 +24,8 @@ data class AexperienceConfig(
     val powerBezelRightSide: Boolean = DeviceButtonLocator.detectProfile().powerRightSide,
     val powerBezelVerticalFraction: Float = DeviceButtonLocator.detectProfile().powerVerticalFraction,
     val bezelStretchIntensity: Float = 1.15f,
+    val weatherPinned: Boolean = true,
+    val hideNotchOnInnerScreen: Boolean = false,
     val detectedDeviceLabel: String = DeviceButtonLocator.detectProfile().deviceLabel,
 )
 
@@ -40,6 +42,8 @@ class AexperiencePreferencesRepository(private val context: Context) {
         val POWER_BEZEL_RIGHT_SIDE = booleanPreferencesKey("power_bezel_right_side")
         val POWER_BEZEL_VERTICAL_FRACTION = floatPreferencesKey("power_bezel_vertical_fraction")
         val BEZEL_STRETCH_INTENSITY = floatPreferencesKey("bezel_stretch_intensity")
+        val WEATHER_PINNED = booleanPreferencesKey("weather_pinned")
+        val HIDE_NOTCH_INNER_SCREEN = booleanPreferencesKey("hide_notch_inner_screen")
     }
 
     val configFlow: Flow<AexperienceConfig> = context.aexperienceDataStore.data.map { prefs ->
@@ -54,6 +58,8 @@ class AexperiencePreferencesRepository(private val context: Context) {
             powerBezelVerticalFraction = prefs[Keys.POWER_BEZEL_VERTICAL_FRACTION]
                 ?: profile.powerVerticalFraction,
             bezelStretchIntensity = prefs[Keys.BEZEL_STRETCH_INTENSITY] ?: 1.15f,
+            weatherPinned = prefs[Keys.WEATHER_PINNED] ?: true,
+            hideNotchOnInnerScreen = prefs[Keys.HIDE_NOTCH_INNER_SCREEN] ?: false,
             detectedDeviceLabel = profile.deviceLabel,
         )
     }
@@ -104,6 +110,14 @@ class AexperiencePreferencesRepository(private val context: Context) {
         context.aexperienceDataStore.edit {
             it[Keys.BEZEL_STRETCH_INTENSITY] = intensity.coerceIn(0.6f, 1.6f)
         }
+    }
+
+    suspend fun updateWeatherPinned(pinned: Boolean) {
+        context.aexperienceDataStore.edit { it[Keys.WEATHER_PINNED] = pinned }
+    }
+
+    suspend fun updateHideNotchOnInnerScreen(hide: Boolean) {
+        context.aexperienceDataStore.edit { it[Keys.HIDE_NOTCH_INNER_SCREEN] = hide }
     }
 
     suspend fun resetDefaults() {

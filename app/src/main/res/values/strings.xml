@@ -61,4 +61,9 @@
     <string name="cd_flashlight_on">Flashlight active</string>
     <string name="cd_flashlight_off">Turn off flashlight</string>
     <string name="cd_navigation_turn">Turn-by-turn navigation</string>
+    <string name="section_notch_options">Notch Options</string>
+    <string name="weather_pinned">Weather · Pinned</string>
+    <string name="weather_unpinned">Weather · Unpinned</string>
+    <string name="inner_screen_notch_on">Inner screen · Notch on</string>
+    <string name="inner_screen_notch_off">Inner screen · Notch off</string>
 </resources>

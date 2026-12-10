@@ -191,6 +191,13 @@ fun AexperienceScreen(
                     },
                 )
 
+                NotchOptionsGlassCard(
+                    state = state,
+                    isFoldable = viewModel.isFoldableDevice,
+                    onWeatherPinnedChange = viewModel::setWeatherPinned,
+                    onHideInnerScreenChange = viewModel::setHideNotchOnInnerScreen,
+                )
+
                 MusicGlassCard(
                     state = state,
                     onTogglePlayPause = viewModel::togglePlayPause,
@@ -303,6 +310,70 @@ private fun stopNotchOverlayService(context: Context) {
         action = NotchOverlayService.ACTION_STOP
     }
     context.startService(intent)
+}
+
+@Composable
+private fun NotchOptionsGlassCard(
+    state: AexperienceUiState,
+    isFoldable: Boolean,
+    onWeatherPinnedChange: (Boolean) -> Unit,
+    onHideInnerScreenChange: (Boolean) -> Unit,
+) {
+    BlurredGlassCard(
+        accentGlow = Color.White,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = stringResource(R.string.section_notch_options),
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BlurredGlassPill(
+                    onClick = { onWeatherPinnedChange(!state.config.weatherPinned) },
+                    selected = state.config.weatherPinned,
+                    accentColor = Color.White,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("weather_pin_toggle"),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (state.config.weatherPinned) R.string.weather_pinned else R.string.weather_unpinned,
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
+                if (isFoldable) {
+                    BlurredGlassPill(
+                        onClick = { onHideInnerScreenChange(!state.config.hideNotchOnInnerScreen) },
+                        selected = state.config.hideNotchOnInnerScreen,
+                        accentColor = Color.White,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("hide_inner_screen_toggle"),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (state.config.hideNotchOnInnerScreen) {
+                                    R.string.inner_screen_notch_off
+                                } else {
+                                    R.string.inner_screen_notch_on
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

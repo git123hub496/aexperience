@@ -69,6 +69,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.PushPin
+import com.example.overlay.AexperienceController
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FlashlightOff
@@ -454,6 +456,7 @@ fun computeNotchDimensions(
         (maxScreenWidthDp - 28.dp).coerceIn(248.dp, 344.dp)
     }
     var expandedHeight = if (state.music.currentTrack != null) 254.dp else 104.dp
+    if (state.music.currentTrack != null && !state.config.weatherPinned) expandedHeight -= 46.dp
     if (state.isVolumeMixerOpen || state.volumeStretch.visible) expandedHeight += 184.dp
     if (state.flashlight.isOn) expandedHeight += 54.dp
     state.navigation?.let { nav ->
@@ -2306,11 +2309,13 @@ private fun ExpandedNotchContent(
             }
         }
 
-        // Live Weather Strip directly below the media controls
-        ExpandedWeatherRow(
-            state = state,
-            onRefreshWeather = onRefreshWeather,
-        )
+        // Live Weather Strip directly below the media controls (can be unpinned)
+        if (state.config.weatherPinned) {
+            ExpandedWeatherRow(
+                state = state,
+                onRefreshWeather = onRefreshWeather,
+            )
+        }
     }
 }
 
@@ -3203,6 +3208,7 @@ private fun ExpandedWeatherRow(
     onRefreshWeather: () -> Unit,
 ) {
     val weather = state.weather
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val shape = RoundedCornerShape(14.dp)
     val icon = when (weather.condition) {
         WeatherCondition.CLEAR -> Icons.Rounded.WbSunny
@@ -3261,6 +3267,21 @@ private fun ExpandedWeatherRow(
                 color = NotchGray,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // Unpin: the weather stops showing in the notch and is no longer fetched.
+        IconButton(
+            onClick = { AexperienceController.getInstance(appContext).setWeatherPinned(false) },
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .size(24.dp)
+                .testTag("notch_weather_unpin"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PushPin,
+                contentDescription = "Unpin weather",
+                tint = NotchGray,
+                modifier = Modifier.size(14.dp),
             )
         }
     }

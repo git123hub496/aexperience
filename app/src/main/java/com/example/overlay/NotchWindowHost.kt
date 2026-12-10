@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.Gravity
+import android.view.View
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.WindowManager
@@ -190,6 +191,22 @@ class NotchWindowHost<T>(
                     val density = LocalDensity.current
                     val screenWidthDp = with(density) { metrics.screenWidthPx.toDp() }
                     val screenHeightDp = with(density) { metrics.screenHeightPx.toDp() }
+
+                    // Foldables: optionally hide the notch while the big inside screen is in use.
+                    // Re-checked every time the screen size changes (fold / unfold) or the setting flips.
+                    LaunchedEffect(
+                        metrics.screenWidthPx,
+                        metrics.screenHeightPx,
+                        state.config.hideNotchOnInnerScreen,
+                    ) {
+                        val hide = state.config.hideNotchOnInnerScreen &&
+                            controller.isInnerFoldableScreen(
+                                metrics.screenWidthPx,
+                                metrics.screenHeightPx,
+                                resources.displayMetrics.density,
+                            )
+                        container.visibility = if (hide) View.GONE else View.VISIBLE
+                    }
 
                     val target = computeNotchDimensions(
                         state = state,

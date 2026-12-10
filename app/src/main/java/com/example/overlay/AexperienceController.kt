@@ -31,6 +31,8 @@ import com.example.viewmodel.NotchNotificationKind
 import com.example.viewmodel.VolumeStretchEvent
 import com.example.weather.WeatherRepository
 import com.example.weather.WeatherState
+import android.media.AudioManager
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -315,13 +317,28 @@ class AexperienceController private constructor(private val appContext: Context)
         ),
     )
 
+    // Must be declared before init: init reads them.
+    @Volatile
+    private var weatherPinnedCached = true
+
+    init {
+        scope.launch {
+            prefsRepo.configFlow.collect { cfg ->
+                val wasPinned = weatherPinnedCached
+                weatherPinnedCached = cfg.weatherPinned
+                if (cfg.weatherPinned && !wasPinned) refreshWeatherIfPinned(force = false)
+            }
+        }
+    }
+
     init {
         telemetry.start()
         externalMedia.start()
         privacyMonitor.start()
         geminiMonitor.start()
-        weatherRepo.refreshIfNeeded()
+        refreshWeatherIfPinned()
         observeExternalVolumeChanges()
+        observeCallEnd()
         observeHardwareBanners()
         observeMicForGemini()
         observeClockTicker()
@@ -383,6 +400,45 @@ class AexperienceController private constructor(private val appContext: Context)
             privacyMonitor.state.map { it.micActive }.distinctUntilChanged().collect { mic ->
                 geminiMonitor.updateMicActive(mic)
             }
+        }
+    }
+
+    /**
+     * While a call is showing in the notch, watch the phone's audio mode. The moment the call
+     * actually ends (in-call audio goes back to normal) the call is removed from the notch and
+     * the notch folds back to the small pill, so it gets out of the way of the top bar.
+     */
+    private fun observeCallEnd() {
+        scope.launch {
+            _systemNotifications
+                .map { list -> list.any { it.kind == NotchNotificationKind.CALL } }
+                .distinctUntilChanged()
+                .collectLatest { hasCall ->
+                    if (!hasCall) return@collectLatest
+                    val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    var sawActiveCall = false
+                    while (isActive) {
+                        val mode = audio.mode
+                        val inCall = mode == AudioManager.MODE_IN_CALL ||
+                            mode == AudioManager.MODE_IN_COMMUNICATION
+                        if (inCall) {
+                            sawActiveCall = true
+                        } else if (sawActiveCall) {
+                            onCallEnded()
+                            break
+                        }
+                        delay(400L)
+                    }
+                }
+        }
+    }
+
+    private fun onCallEnded() {
+        _systemNotifications.value
+            .filter { it.kind == NotchNotificationKind.CALL }
+            .forEach { dismissNotification(it.id) }
+        if (_isNotchExpanded.value && isAutoExpandedNotch && _replyingNotificationId.value == null) {
+            collapseNotch()
         }
     }
 
@@ -558,7 +614,7 @@ class AexperienceController private constructor(private val appContext: Context)
         if (!_isNotchExpanded.value) {
             isAutoExpandedNotch = true
             _isNotchExpanded.value = true
-            weatherRepo.refreshIfNeeded(force = false)
+            refreshWeatherIfPinned(force = false)
         }
         if (!wasManuallyExpanded && !isCall) {
             autoCollapseJob = scope.launch {
@@ -718,8 +774,37 @@ class AexperienceController private constructor(private val appContext: Context)
         privacyMonitor.setExternalLocationActive(active)
     }
 
+    /** Weather is only fetched while it is pinned to the notch. */
+    private fun refreshWeatherIfPinned(force: Boolean = false) {
+        if (!weatherPinnedCached) return
+        weatherRepo.refreshIfNeeded(force)
+    }
+
+    fun setWeatherPinned(pinned: Boolean) {
+        weatherPinnedCached = pinned
+        scope.launch { prefsRepo.updateWeatherPinned(pinned) }
+        if (pinned) refreshWeatherIfPinned(force = false)
+    }
+
+    fun setHideNotchOnInnerScreen(hide: Boolean) {
+        scope.launch { prefsRepo.updateHideNotchOnInnerScreen(hide) }
+    }
+
+    /** True on phones that fold (hinge sensor, or "fold" in the model name). */
+    val isFoldableDevice: Boolean by lazy {
+        appContext.packageManager.hasSystemFeature("android.hardware.sensor.hinge_angle") ||
+            android.os.Build.MODEL.contains("fold", ignoreCase = true)
+    }
+
+    /** The big inside screen of a foldable: shortest side is tablet-sized. */
+    fun isInnerFoldableScreen(screenWidthPx: Int, screenHeightPx: Int, density: Float): Boolean {
+        if (!isFoldableDevice) return false
+        val minDp = minOf(screenWidthPx, screenHeightPx) / density.coerceAtLeast(1f)
+        return minDp >= 600f
+    }
+
     fun refreshWeather() {
-        weatherRepo.refreshIfNeeded(force = true)
+        refreshWeatherIfPinned(force = true)
     }
 
     fun toggleNotchExpanded() {
@@ -735,7 +820,7 @@ class AexperienceController private constructor(private val appContext: Context)
                 volumeHideJob?.cancel()
             }
             _isNotchExpanded.value = true
-            weatherRepo.refreshIfNeeded(force = false)
+            refreshWeatherIfPinned(force = false)
         } else {
             collapseNotch()
         }
@@ -868,7 +953,7 @@ class AexperienceController private constructor(private val appContext: Context)
         _hasMediaAccess.value = externalMedia.hasAccess()
         _hasKeyAccess.value = isKeyServiceEnabled()
         externalMedia.start()
-        weatherRepo.refreshIfNeeded(force = false)
+        refreshWeatherIfPinned(force = false)
     }
 
     fun setOverlayServiceActive(active: Boolean) {
