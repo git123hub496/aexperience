@@ -2,9 +2,9 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val ObsidianVoid = Color(0xFF05070D)
+val ObsidianVoid = Color(0xFF000000)
 val NotchPureBlack = Color(0xFF000000)
-val GlassTintDark = Color(0xFF0C1324)
+val GlassTintDark = Color(0xFF000000)
 val GlassSurfaceFill = Color(0x26FFFFFF)
 val GlassSurfaceSubtle = Color(0x14FFFFFF)
 val GlassBorderBright = Color(0x52FFFFFF)

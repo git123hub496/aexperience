@@ -1,6 +1,7 @@
 package com.example.audio
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -16,11 +17,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileOutputStream
-import kotlin.math.PI
-import kotlin.math.sin
 
 data class AudioTrackItem(
     val id: String,
@@ -28,48 +24,23 @@ data class AudioTrackItem(
     val artist: String,
     val accentHex: Long,
     val uri: Uri? = null,
-    val baseFreqHz: Double = 220.0,
 )
 
 data class MusicState(
-    val tracks: List<AudioTrackItem> = defaultTracks(),
+    val tracks: List<AudioTrackItem> = emptyList(),
     val currentIndex: Int = 0,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
-    val durationMs: Long = 18000L,
+    val durationMs: Long = 0L,
     val isPreparing: Boolean = false,
-    val artwork: android.graphics.Bitmap? = null,
+    val artwork: Bitmap? = null,
 ) {
-    val currentTrack: AudioTrackItem
-        get() = tracks.getOrElse(currentIndex) { tracks.first() }
+    val currentTrack: AudioTrackItem?
+        get() = tracks.getOrNull(currentIndex)
 
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 }
-
-private fun defaultTracks(): List<AudioTrackItem> = listOf(
-    AudioTrackItem(
-        id = "ambient_horizon",
-        title = "Glass Horizon",
-        artist = "Aexperience Spatial",
-        accentHex = 0xFF6AE2FF,
-        baseFreqHz = 196.0,
-    ),
-    AudioTrackItem(
-        id = "obsidian_pulse",
-        title = "Obsidian Drift",
-        artist = "Aexperience Spatial",
-        accentHex = 0xFF4D8DFF,
-        baseFreqHz = 220.0,
-    ),
-    AudioTrackItem(
-        id = "velvet_echo",
-        title = "Arctic Resonance",
-        artist = "Aexperience Spatial",
-        accentHex = 0xFF8B7BFF,
-        baseFreqHz = 246.94,
-    ),
-)
 
 class AexperienceAudioEngine(
     private val context: Context,
@@ -83,6 +54,7 @@ class AexperienceAudioEngine(
 
     fun togglePlayPause() {
         val state = _musicState.value
+        if (state.tracks.isEmpty()) return
         val player = mediaPlayer
         if (player != null) {
             if (state.isPlaying) {
@@ -101,12 +73,14 @@ class AexperienceAudioEngine(
 
     fun nextTrack() {
         val state = _musicState.value
+        if (state.tracks.isEmpty()) return
         val next = (state.currentIndex + 1) % state.tracks.size
         loadAndPlayTrack(next, autoPlay = true)
     }
 
     fun previousTrack() {
         val state = _musicState.value
+        if (state.tracks.isEmpty()) return
         val prev = if (state.currentIndex - 1 < 0) state.tracks.lastIndex else state.currentIndex - 1
         loadAndPlayTrack(prev, autoPlay = true)
     }
@@ -129,7 +103,7 @@ class AexperienceAudioEngine(
                 id = "user_${uri.hashCode()}",
                 title = metadata.first,
                 artist = metadata.second,
-                accentHex = 0xFF4BE3A6,
+                accentHex = 0xFFFFFFFF,
                 uri = uri,
             )
             val updatedList = _musicState.value.tracks + newTrack
@@ -159,13 +133,13 @@ class AexperienceAudioEngine(
 
     private fun loadAndPlayTrack(index: Int, autoPlay: Boolean) {
         val track = _musicState.value.tracks.getOrElse(index) { return }
+        val fileUri = track.uri ?: return
         _musicState.update { it.copy(currentIndex = index, isPreparing = true, positionMs = 0L) }
 
         scope.launch {
             releasePlayer()
             val preparedPlayer = withContext(Dispatchers.IO) {
                 try {
-                    val fileUri = track.uri ?: Uri.fromFile(ensureAmbientWavFile(track))
                     MediaPlayer().apply {
                         setAudioAttributes(
                             AudioAttributes.Builder()
@@ -174,7 +148,7 @@ class AexperienceAudioEngine(
                                 .build(),
                         )
                         setDataSource(context, fileUri)
-                        isLooping = track.uri == null
+                        isLooping = false
                         prepare()
                     }
                 } catch (_: Exception) {
@@ -188,8 +162,11 @@ class AexperienceAudioEngine(
             }
 
             preparedPlayer.setOnCompletionListener {
-                if (!preparedPlayer.isLooping) {
+                if (_musicState.value.tracks.size > 1) {
                     nextTrack()
+                } else {
+                    _musicState.update { it.copy(isPlaying = false, positionMs = 0L) }
+                    stopProgressTicker()
                 }
             }
 
@@ -229,81 +206,6 @@ class AexperienceAudioEngine(
     private fun stopProgressTicker() {
         progressJob?.cancel()
         progressJob = null
-    }
-
-    private fun ensureAmbientWavFile(track: AudioTrackItem): File {
-        val outFile = File(context.cacheDir, "${track.id}.wav")
-        if (outFile.exists() && outFile.length() > 1024L) {
-            return outFile
-        }
-        val sampleRate = 22050
-        val durationSec = 12
-        val totalSamples = sampleRate * durationSec
-        val pcmBytes = ByteArray(totalSamples * 2)
-        val f1 = track.baseFreqHz
-        val f2 = f1 * 1.25 // Major third
-        val f3 = f1 * 1.50 // Perfect fifth
-
-        for (i in 0 until totalSamples) {
-            val t = i.toDouble() / sampleRate.toDouble()
-            // Slow breathing envelope for seamless ambient chord
-            val envelope = 0.55 + 0.35 * sin(2.0 * PI * 0.25 * t)
-            val fade = when {
-                i < sampleRate / 2 -> i.toDouble() / (sampleRate / 2.0)
-                i > totalSamples - sampleRate / 2 -> (totalSamples - i).toDouble() / (sampleRate / 2.0)
-                else -> 1.0
-            }
-            val wave = (
-                0.50 * sin(2.0 * PI * f1 * t) +
-                    0.30 * sin(2.0 * PI * f2 * t) +
-                    0.20 * sin(2.0 * PI * f3 * t)
-                ) * envelope * fade
-            val sampleInt = (wave * 11000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            pcmBytes[i * 2] = (sampleInt and 0xFF).toByte()
-            pcmBytes[i * 2 + 1] = ((sampleInt shr 8) and 0xFF).toByte()
-        }
-
-        val header = buildWavHeader(pcmBytes.size, sampleRate, 1, 16)
-        FileOutputStream(outFile).use { fos ->
-            fos.write(header)
-            fos.write(pcmBytes)
-        }
-        return outFile
-    }
-
-    private fun buildWavHeader(
-        pcmDataSize: Int,
-        sampleRate: Int,
-        channels: Int,
-        bitsPerSample: Int,
-    ): ByteArray {
-        val byteRate = sampleRate * channels * bitsPerSample / 8
-        val totalDataLen = pcmDataSize + 36
-        val stream = ByteArrayOutputStream(44)
-        fun writeIntLE(v: Int) {
-            stream.write(v and 0xFF)
-            stream.write((v shr 8) and 0xFF)
-            stream.write((v shr 16) and 0xFF)
-            stream.write((v shr 24) and 0xFF)
-        }
-        fun writeShortLE(v: Int) {
-            stream.write(v and 0xFF)
-            stream.write((v shr 8) and 0xFF)
-        }
-        stream.write("RIFF".toByteArray())
-        writeIntLE(totalDataLen)
-        stream.write("WAVE".toByteArray())
-        stream.write("fmt ".toByteArray())
-        writeIntLE(16)
-        writeShortLE(1)
-        writeShortLE(channels)
-        writeIntLE(sampleRate)
-        writeIntLE(byteRate)
-        writeShortLE(channels * bitsPerSample / 8)
-        writeShortLE(bitsPerSample)
-        stream.write("data".toByteArray())
-        writeIntLE(pcmDataSize)
-        return stream.toByteArray()
     }
 
     private fun releasePlayer() {

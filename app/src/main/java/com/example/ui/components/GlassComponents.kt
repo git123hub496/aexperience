@@ -1,14 +1,7 @@
 package com.example.ui.components
 
 import android.os.Build
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,28 +15,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.GlacialCyan
 import com.example.ui.theme.GlassBorderBright
 import com.example.ui.theme.GlassBorderSoft
 import com.example.ui.theme.GlassTintDark
 import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.SapphirePulse
-import kotlin.math.cos
-import kotlin.math.sin
 
 @Composable
 fun AuroraGlassBackdrop(
@@ -51,97 +38,19 @@ fun AuroraGlassBackdrop(
     volumeFraction: Float,
     modifier: Modifier = Modifier,
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "aurora_drift")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2.0).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "aurora_phase",
-    )
-
-    val energyBoost = if (isAudioPlaying) 0.14f else 0.0f
-    val volumeGlow = 0.22f + volumeFraction.coerceIn(0f, 1f) * 0.22f
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianVoid),
-    ) {
-        val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Modifier
-                .fillMaxSize()
-                .blur(radius = 54.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-        } else {
-            Modifier.fillMaxSize()
-        }
-
-        Canvas(modifier = blurModifier) {
-            val w = size.width
-            val h = size.height
-
-            val orb1 = Offset(
-                x = w * (0.24f + 0.12f * cos(phase)),
-                y = h * (0.20f + 0.08f * sin(phase)),
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        SapphirePulse.copy(alpha = 0.42f + energyBoost),
-                        SapphirePulse.copy(alpha = 0.0f),
-                    ),
-                    center = orb1,
-                    radius = w * 0.85f,
-                ),
-                radius = w * 0.85f,
-                center = orb1,
-            )
-
-            val orb2 = Offset(
-                x = w * (0.78f - 0.14f * sin(phase * 0.8f)),
-                y = h * (0.44f + 0.10f * cos(phase * 0.8f)),
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        GlacialCyan.copy(alpha = volumeGlow + energyBoost),
-                        GlacialCyan.copy(alpha = 0.0f),
-                    ),
-                    center = orb2,
-                    radius = w * 0.78f,
-                ),
-                radius = w * 0.78f,
-                center = orb2,
-            )
-
-            val orb3 = Offset(
-                x = w * (0.36f + 0.15f * sin(phase * 1.1f)),
-                y = h * (0.80f - 0.08f * cos(phase * 0.9f)),
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        ElectricViolet.copy(alpha = 0.34f + energyBoost * 0.7f),
-                        ElectricViolet.copy(alpha = 0.0f),
-                    ),
-                    center = orb3,
-                    radius = w * 0.82f,
-                ),
-                radius = w * 0.82f,
-                center = orb3,
-            )
-        }
-    }
+    )
 }
 
 @Composable
 fun BlurredGlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(28.dp),
-    tintAlpha: Float = 0.34f,
-    frostedAlpha: Float = 0.12f,
+    tintAlpha: Float = 0.56f,
+    frostedAlpha: Float = 0.08f,
     accentGlow: Color = GlacialCyan,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
@@ -178,9 +87,9 @@ fun BlurredGlassCard(
             modifier = mistBlur.background(
                 Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = frostedAlpha + 0.06f),
-                        accentGlow.copy(alpha = 0.10f),
-                        Color.White.copy(alpha = frostedAlpha * 0.4f),
+                        Color.White.copy(alpha = frostedAlpha + 0.04f),
+                        Color.White.copy(alpha = 0.03f),
+                        Color.White.copy(alpha = frostedAlpha * 0.3f),
                     ),
                 ),
             ),

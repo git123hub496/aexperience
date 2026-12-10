@@ -2,10 +2,16 @@ package com.example.overlay
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.animation.core.Spring
@@ -13,19 +19,28 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.DisplayCutoutCompat
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
+import com.example.ui.components.CameraCutoutMetrics
 import com.example.ui.components.CameraNotchPill
+import com.example.ui.components.NotchEdge
 import com.example.ui.components.computeNotchDimensions
+import com.example.ui.components.computeNotchTouchSize
+import com.example.ui.components.resolveCameraCutoutMetrics
 import com.example.ui.theme.AexperienceTheme
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -44,24 +59,43 @@ class NotchWindowHost<T>(
 
     private var overlayContainer: FrameLayout? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private val metricsState = mutableStateOf<OverlayWindowMetrics?>(null)
 
     val isAttached: Boolean get() = overlayContainer != null
 
     private val resources get() = context.resources
     private val hostContext get() = context
+    private val displayManager: DisplayManager?
+        get() = hostContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
 
     fun detach() {
+        displayListener?.let { listener ->
+            displayManager?.unregisterDisplayListener(listener)
+        }
+        displayListener = null
         overlayContainer?.let { view ->
+            ViewCompat.setOnApplyWindowInsetsListener(view, null)
             runCatching { windowManager.removeViewImmediate(view) }
         }
         overlayContainer = null
         overlayParams = null
+        metricsState.value = null
     }
 
     fun attach() {
         if (overlayContainer != null) return
 
-        val metrics = detectOverlayWindowMetrics()
+        val initialMetrics = detectOverlayWindowMetrics(null)
+        metricsState.value = initialMetrics
+        val initialCutout = initialMetrics.cutout
+
+        val densityPx = resources.displayMetrics.density
+        val initialWidthPx = maxOf(
+            (initialCutout.widthDp.value * densityPx + 16f * densityPx).roundToInt(),
+            (124f * densityPx).roundToInt(),
+        )
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -73,9 +107,34 @@ class NotchWindowHost<T>(
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = metrics.defaultCenterXPx - (metrics.initialWidthPx / 2)
-            y = metrics.topPx
+            when (initialCutout.edge) {
+                NotchEdge.TOP -> {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    x = 0
+                    y = (initialCutout.topDp.value * densityPx).roundToInt()
+                }
+                NotchEdge.BOTTOM -> {
+                    gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    x = 0
+                    y = (initialCutout.bottomMarginDp.value * densityPx).roundToInt()
+                }
+                NotchEdge.LEFT -> {
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    x = (initialCutout.leftDp.value * densityPx).roundToInt()
+                    y = 0
+                }
+                NotchEdge.RIGHT -> {
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                    x = (initialCutout.rightMarginDp.value * densityPx).roundToInt()
+                    y = 0
+                }
+            }
+            if (initialCutout.edge == NotchEdge.TOP &&
+                abs(initialCutout.centerXDp.value - initialMetrics.screenWidthPx / densityPx / 2f) >= 6f
+            ) {
+                gravity = Gravity.TOP or Gravity.START
+                x = ((initialCutout.centerXDp.value * densityPx) - initialWidthPx / 2f).roundToInt()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -94,10 +153,30 @@ class NotchWindowHost<T>(
                 }
                 return super.dispatchTouchEvent(ev)
             }
+
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                super.onConfigurationChanged(newConfig)
+                refreshMetrics()
+            }
         }.apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
         }
+
+        ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
+            refreshMetrics(insets.displayCutout)
+            insets
+        }
+
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                container.post { refreshMetrics() }
+            }
+        }
+        displayListener = listener
+        displayManager?.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
 
         val composeView = ComposeView(hostContext).apply {
             setViewTreeLifecycleOwner(owner)
@@ -106,19 +185,20 @@ class NotchWindowHost<T>(
             setContent {
                 AexperienceTheme {
                     val state by controller.uiState.collectAsStateWithLifecycle()
+                    val metrics = metricsState.value ?: initialMetrics
+                    val cutout = metrics.cutout
                     val density = LocalDensity.current
                     val screenWidthDp = with(density) { metrics.screenWidthPx.toDp() }
-                    val cutoutWidthDp = with(density) { metrics.cutoutWidthPx.toDp() }
-                    val cutoutHeightDp = with(density) { metrics.cutoutHeightPx.toDp() }
-                    val cutoutTopDp = with(density) { metrics.topPx.toDp() }
-                    val cutoutCenterXDp = with(density) { metrics.defaultCenterXPx.toDp() }
+                    val screenHeightDp = with(density) { metrics.screenHeightPx.toDp() }
 
                     val target = computeNotchDimensions(
                         state = state,
-                        cutoutWidthDp = cutoutWidthDp,
-                        cutoutHeightDp = cutoutHeightDp,
-                        hasHardwareCutout = metrics.hasHardwareCutout,
+                        cutoutWidthDp = cutout.widthDp,
+                        cutoutHeightDp = cutout.heightDp,
+                        hasHardwareCutout = cutout.hasHardwareCutout,
                         maxScreenWidthDp = screenWidthDp,
+                        maxScreenHeightDp = screenHeightDp,
+                        edge = cutout.edge,
                     )
 
                     val animatedWidth by animateDpAsState(
@@ -146,19 +226,49 @@ class NotchWindowHost<T>(
                         label = "svc_notch_corner",
                     )
 
-                    val touchWidth = if (state.isNotchExpanded) animatedWidth else maxOf(animatedWidth, 124.dp)
-                    val desiredCenterX = cutoutCenterXDp + state.config.notchOffsetXDp.dp
-                    val leftDp = (desiredCenterX - touchWidth / 2f).coerceIn(
-                        8.dp,
-                        (screenWidthDp - touchWidth - 8.dp).coerceAtLeast(8.dp),
+                    val (touchWidth, touchHeight) = computeNotchTouchSize(
+                        edge = cutout.edge,
+                        isExpanded = state.isNotchExpanded,
+                        widthDp = animatedWidth,
+                        heightDp = animatedHeight,
                     )
-                    val topDp = (cutoutTopDp - 2.dp + state.config.notchOffsetYDp.dp).coerceAtLeast(2.dp)
-                    val newX = with(density) { leftDp.toPx() }.roundToInt()
-                    val newY = with(density) { topDp.toPx() }.roundToInt()
 
-                    LaunchedEffect(newX, newY, state.isNotchExpanded) {
-                        params.x = newX
-                        params.y = newY
+                    val placement = computeWindowPlacement(
+                        edge = cutout.edge,
+                        cutout = cutout,
+                        isExpanded = state.isNotchExpanded,
+                        offsetXDp = state.config.notchOffsetXDp.dp,
+                        offsetYDp = state.config.notchOffsetYDp.dp,
+                        touchWidth = touchWidth,
+                        touchHeight = touchHeight,
+                        screenWidthDp = screenWidthDp,
+                        screenHeightDp = screenHeightDp,
+                        density = density,
+                    )
+
+                    val isReplying = state.replyingNotificationId != null && state.isNotchExpanded
+                    LaunchedEffect(
+                        placement.gravity,
+                        placement.xPx,
+                        placement.yPx,
+                        state.isNotchExpanded,
+                        isReplying,
+                    ) {
+                        params.gravity = placement.gravity
+                        params.x = placement.xPx
+                        params.y = placement.yPx
+                        params.flags = if (isReplying) {
+                            (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv())
+                        } else {
+                            (params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                        }
+                        @Suppress("DEPRECATION")
+                        params.softInputMode = if (isReplying) {
+                            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+                        } else {
+                            WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+                        }
                         runCatching {
                             if (container.isAttachedToWindow) {
                                 windowManager.updateViewLayout(container, params)
@@ -171,7 +281,8 @@ class NotchWindowHost<T>(
                         widthDp = animatedWidth,
                         heightDp = animatedHeight,
                         cornerDp = animatedCorner,
-                        cutoutWidthDp = cutoutWidthDp,
+                        cutoutWidthDp = cutout.widthDp,
+                        notchEdge = cutout.edge,
                         onToggleExpand = controller::toggleNotchExpanded,
                         onCollapse = controller::collapseNotch,
                         onTogglePlayPause = controller::togglePlayPause,
@@ -179,11 +290,27 @@ class NotchWindowHost<T>(
                         onPreviousTrack = controller::previousTrack,
                         onSeekAudio = controller::seekAudio,
                         onDismissNotification = controller::dismissNotification,
-                        onToggleTimer = controller::toggleTimer,
-                        onVolumeAdjust = { up ->
-                            controller.onHardwareVolumeKeyDown(up)
-                            controller.onHardwareVolumeKeyUp(up)
-                        },
+                        onRefreshWeather = controller::refreshWeather,
+                        onTurnOffFlashlight = controller::turnOffFlashlight,
+                        onOpenNavigation = controller::openNavigation,
+                        onHideNavigation = controller::hideNavigation,
+                        onTriggerNavigationAction = controller::triggerNavigationAction,
+                        onTriggerClockAction = controller::triggerClockAction,
+                        onOpenClockEntry = controller::openClockEntry,
+                        onHideClockEntry = controller::hideClockEntry,
+                        onHideCompactItem = controller::hideCompactNotchItem,
+                        onCycleNotification = controller::cycleNotification,
+                        onStartReply = controller::startReply,
+                        onCancelReply = controller::cancelReply,
+                        onSendReply = controller::sendNotificationReply,
+                        onHideLiveActivity = controller::hideLiveActivity,
+                        onOpenLiveActivity = controller::openLiveActivity,
+                        onTriggerLiveActivityAction = controller::triggerLiveActivityAction,
+                        onDismissHardwareBanner = controller::dismissHardwareBanner,
+                        onOpenNotification = controller::openNotification,
+                        onTriggerNotificationAction = controller::triggerNotificationAction,
+                        onSelectVolumeStream = controller::selectVolumeStream,
+                        onSetStreamVolume = controller::setStreamVolumeFraction,
                         onOpenApp = {
                             controller.collapseNotch()
                             val openIntent = Intent(hostContext, MainActivity::class.java).apply {
@@ -200,57 +327,223 @@ class NotchWindowHost<T>(
         overlayParams = params
         overlayContainer = container
         runCatching { windowManager.addView(container, params) }
+        container.post { refreshMetrics() }
+    }
+
+    private fun refreshMetrics(insetsCutout: DisplayCutoutCompat? = null) {
+        if (overlayContainer == null) return
+        val updated = detectOverlayWindowMetrics(insetsCutout)
+        if (updated != metricsState.value) {
+            metricsState.value = updated
+        }
+    }
+
+    private data class WindowPlacement(
+        val gravity: Int,
+        val xPx: Int,
+        val yPx: Int,
+    )
+
+    private fun computeWindowPlacement(
+        edge: NotchEdge,
+        cutout: CameraCutoutMetrics,
+        isExpanded: Boolean,
+        offsetXDp: androidx.compose.ui.unit.Dp,
+        offsetYDp: androidx.compose.ui.unit.Dp,
+        touchWidth: androidx.compose.ui.unit.Dp,
+        touchHeight: androidx.compose.ui.unit.Dp,
+        screenWidthDp: androidx.compose.ui.unit.Dp,
+        screenHeightDp: androidx.compose.ui.unit.Dp,
+        density: Density,
+    ): WindowPlacement {
+        val horizCutoutCentered = abs(cutout.centerXDp.value - (screenWidthDp.value / 2f)) < 6f
+        val vertCutoutCentered = abs(cutout.centerYDp.value - (screenHeightDp.value / 2f)) < 6f
+        return with(density) {
+            when (edge) {
+                NotchEdge.TOP -> {
+                    val topDp = (cutout.topDp - 2.dp + offsetYDp).coerceIn(
+                        2.dp,
+                        (screenHeightDp - touchHeight - 4.dp).coerceAtLeast(2.dp),
+                    )
+                    if (isExpanded || horizCutoutCentered) {
+                        val maxShift = ((screenWidthDp - touchWidth) / 2f - 8.dp).coerceAtLeast(0.dp)
+                        val clampedOffsetX = offsetXDp.coerceIn(-maxShift, maxShift)
+                        WindowPlacement(
+                            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                            xPx = clampedOffsetX.toPx().roundToInt(),
+                            yPx = topDp.toPx().roundToInt(),
+                        )
+                    } else {
+                        val leftDp = (cutout.centerXDp + offsetXDp - touchWidth / 2f).coerceIn(
+                            8.dp,
+                            (screenWidthDp - touchWidth - 8.dp).coerceAtLeast(8.dp),
+                        )
+                        WindowPlacement(
+                            gravity = Gravity.TOP or Gravity.START,
+                            xPx = leftDp.toPx().roundToInt(),
+                            yPx = topDp.toPx().roundToInt(),
+                        )
+                    }
+                }
+                NotchEdge.BOTTOM -> {
+                    val bottomMarginDp = (cutout.bottomMarginDp - 2.dp - offsetYDp).coerceIn(
+                        2.dp,
+                        (screenHeightDp - touchHeight - 4.dp).coerceAtLeast(2.dp),
+                    )
+                    if (isExpanded || horizCutoutCentered) {
+                        val maxShift = ((screenWidthDp - touchWidth) / 2f - 8.dp).coerceAtLeast(0.dp)
+                        val clampedOffsetX = offsetXDp.coerceIn(-maxShift, maxShift)
+                        WindowPlacement(
+                            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+                            xPx = clampedOffsetX.toPx().roundToInt(),
+                            yPx = bottomMarginDp.toPx().roundToInt(),
+                        )
+                    } else {
+                        val leftDp = (cutout.centerXDp + offsetXDp - touchWidth / 2f).coerceIn(
+                            8.dp,
+                            (screenWidthDp - touchWidth - 8.dp).coerceAtLeast(8.dp),
+                        )
+                        WindowPlacement(
+                            gravity = Gravity.BOTTOM or Gravity.START,
+                            xPx = leftDp.toPx().roundToInt(),
+                            yPx = bottomMarginDp.toPx().roundToInt(),
+                        )
+                    }
+                }
+                NotchEdge.LEFT -> {
+                    val leftMarginDp = (cutout.leftDp - 2.dp + offsetXDp).coerceIn(
+                        2.dp,
+                        (screenWidthDp - touchWidth - 8.dp).coerceAtLeast(2.dp),
+                    )
+                    if (isExpanded || vertCutoutCentered) {
+                        val maxShift = ((screenHeightDp - touchHeight) / 2f - 8.dp).coerceAtLeast(0.dp)
+                        val clampedOffsetY = offsetYDp.coerceIn(-maxShift, maxShift)
+                        WindowPlacement(
+                            gravity = Gravity.CENTER_VERTICAL or Gravity.START,
+                            xPx = leftMarginDp.toPx().roundToInt(),
+                            yPx = clampedOffsetY.toPx().roundToInt(),
+                        )
+                    } else {
+                        val topDp = (cutout.centerYDp + offsetYDp - touchHeight / 2f).coerceIn(
+                            8.dp,
+                            (screenHeightDp - touchHeight - 8.dp).coerceAtLeast(8.dp),
+                        )
+                        WindowPlacement(
+                            gravity = Gravity.TOP or Gravity.START,
+                            xPx = leftMarginDp.toPx().roundToInt(),
+                            yPx = topDp.toPx().roundToInt(),
+                        )
+                    }
+                }
+                NotchEdge.RIGHT -> {
+                    val rightMarginDp = (cutout.rightMarginDp - 2.dp - offsetXDp).coerceIn(
+                        2.dp,
+                        (screenWidthDp - touchWidth - 8.dp).coerceAtLeast(2.dp),
+                    )
+                    if (isExpanded || vertCutoutCentered) {
+                        val maxShift = ((screenHeightDp - touchHeight) / 2f - 8.dp).coerceAtLeast(0.dp)
+                        val clampedOffsetY = offsetYDp.coerceIn(-maxShift, maxShift)
+                        WindowPlacement(
+                            gravity = Gravity.CENTER_VERTICAL or Gravity.END,
+                            xPx = rightMarginDp.toPx().roundToInt(),
+                            yPx = clampedOffsetY.toPx().roundToInt(),
+                        )
+                    } else {
+                        val topDp = (cutout.centerYDp + offsetYDp - touchHeight / 2f).coerceIn(
+                            8.dp,
+                            (screenHeightDp - touchHeight - 8.dp).coerceAtLeast(8.dp),
+                        )
+                        WindowPlacement(
+                            gravity = Gravity.TOP or Gravity.END,
+                            xPx = rightMarginDp.toPx().roundToInt(),
+                            yPx = topDp.toPx().roundToInt(),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private data class OverlayWindowMetrics(
         val screenWidthPx: Int,
-        val defaultCenterXPx: Int,
-        val topPx: Int,
-        val cutoutWidthPx: Int,
-        val cutoutHeightPx: Int,
-        val initialWidthPx: Int,
-        val hasHardwareCutout: Boolean,
+        val screenHeightPx: Int,
+        val cutout: CameraCutoutMetrics,
     )
 
-    private fun detectOverlayWindowMetrics(): OverlayWindowMetrics {
-        val densityPx = resources.displayMetrics.density
-        val fallbackWidth = resources.displayMetrics.widthPixels
+    private fun detectOverlayWindowMetrics(
+        insetsCutout: DisplayCutoutCompat?,
+    ): OverlayWindowMetrics {
+        val densityPx = resources.displayMetrics.density.coerceAtLeast(1f)
+        val density = Density(densityPx, resources.configuration.fontScale)
+        val rotation = overlayContainer?.display?.rotation
+            ?: displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+            ?: Surface.ROTATION_0
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val winMetrics = windowManager.currentWindowMetrics
-            val screenWidth = winMetrics.bounds.width().coerceAtLeast(fallbackWidth)
-            val cutout = winMetrics.windowInsets.displayCutout
-            val topRect = cutout?.boundingRects?.minByOrNull { it.top }
-            if (topRect != null && topRect.width() > 0 && topRect.height() > 0) {
-                return OverlayWindowMetrics(
+            val screenWidth = winMetrics.bounds.width().coerceAtLeast(1)
+            val screenHeight = winMetrics.bounds.height().coerceAtLeast(1)
+            val platformCutout = winMetrics.windowInsets.displayCutout
+            val rootCompatCutout = insetsCutout
+                ?: overlayContainer?.let { ViewCompat.getRootWindowInsets(it)?.displayCutout }
+
+            val boundingRects = when {
+                platformCutout != null && platformCutout.boundingRects.isNotEmpty() ->
+                    platformCutout.boundingRects
+                rootCompatCutout != null && rootCompatCutout.boundingRects.isNotEmpty() ->
+                    rootCompatCutout.boundingRects
+                else -> emptyList()
+            }
+            val safeTop = platformCutout?.safeInsetTop ?: rootCompatCutout?.safeInsetTop ?: 0
+            val safeLeft = platformCutout?.safeInsetLeft ?: rootCompatCutout?.safeInsetLeft ?: 0
+            val safeRight = platformCutout?.safeInsetRight ?: rootCompatCutout?.safeInsetRight ?: 0
+            val safeBottom = platformCutout?.safeInsetBottom ?: rootCompatCutout?.safeInsetBottom ?: 0
+
+            val resolved = with(density) {
+                resolveCameraCutoutMetrics(
+                    screenWidthDp = screenWidth.toDp(),
+                    screenHeightDp = screenHeight.toDp(),
                     screenWidthPx = screenWidth,
-                    defaultCenterXPx = (topRect.left + topRect.right) / 2,
-                    topPx = topRect.top.coerceAtLeast((4f * densityPx).roundToInt()),
-                    cutoutWidthPx = topRect.width(),
-                    cutoutHeightPx = topRect.height(),
-                    initialWidthPx = maxOf(topRect.width() + (16f * densityPx).roundToInt(), (124f * densityPx).roundToInt()),
-                    hasHardwareCutout = true,
+                    screenHeightPx = screenHeight,
+                    density = density,
+                    rotation = rotation,
+                    boundingRects = boundingRects,
+                    safeInsetTop = safeTop,
+                    safeInsetLeft = safeLeft,
+                    safeInsetRight = safeRight,
+                    safeInsetBottom = safeBottom,
                 )
             }
             return OverlayWindowMetrics(
                 screenWidthPx = screenWidth,
-                defaultCenterXPx = screenWidth / 2,
-                topPx = (10f * densityPx).roundToInt(),
-                cutoutWidthPx = (24f * densityPx).roundToInt(),
-                cutoutHeightPx = (24f * densityPx).roundToInt(),
-                initialWidthPx = (124f * densityPx).roundToInt(),
-                hasHardwareCutout = false,
+                screenHeightPx = screenHeight,
+                cutout = resolved,
             )
         }
 
+        val fallbackWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val fallbackHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val rootCompatCutout = insetsCutout
+            ?: overlayContainer?.let { ViewCompat.getRootWindowInsets(it)?.displayCutout }
+        val resolved = with(density) {
+            resolveCameraCutoutMetrics(
+                screenWidthDp = fallbackWidth.toDp(),
+                screenHeightDp = fallbackHeight.toDp(),
+                screenWidthPx = fallbackWidth,
+                screenHeightPx = fallbackHeight,
+                density = density,
+                rotation = rotation,
+                boundingRects = rootCompatCutout?.boundingRects ?: emptyList(),
+                safeInsetTop = rootCompatCutout?.safeInsetTop ?: 0,
+                safeInsetLeft = rootCompatCutout?.safeInsetLeft ?: 0,
+                safeInsetRight = rootCompatCutout?.safeInsetRight ?: 0,
+                safeInsetBottom = rootCompatCutout?.safeInsetBottom ?: 0,
+            )
+        }
         return OverlayWindowMetrics(
             screenWidthPx = fallbackWidth,
-            defaultCenterXPx = fallbackWidth / 2,
-            topPx = (10f * densityPx).roundToInt(),
-            cutoutWidthPx = (24f * densityPx).roundToInt(),
-            cutoutHeightPx = (24f * densityPx).roundToInt(),
-            initialWidthPx = (124f * densityPx).roundToInt(),
-            hasHardwareCutout = false,
+            screenHeightPx = fallbackHeight,
+            cutout = resolved,
         )
     }
 }

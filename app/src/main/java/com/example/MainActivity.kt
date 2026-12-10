@@ -59,7 +59,9 @@ class MainActivity : ComponentActivity() {
             val isUp = keyCode == KeyEvent.KEYCODE_VOLUME_UP
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    viewModel.onHardwareVolumeKeyDown(isUp)
+                    if (event.repeatCount == 0) {
+                        viewModel.onHardwareVolumeKeyDown(isUp)
+                    }
                     return true
                 }
                 KeyEvent.ACTION_UP -> {

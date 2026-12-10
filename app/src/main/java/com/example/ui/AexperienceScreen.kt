@@ -48,7 +48,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +79,7 @@ import com.example.ui.components.BlurredGlassPill
 import com.example.ui.components.DynamicNotchOverlay
 import com.example.ui.components.VolumeBezelLocatorOverlay
 import com.example.ui.components.VolumeBezelStretchOverlay
+import com.example.system.VolumeStreamKind
 import com.example.ui.theme.AmberAlert
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldLive
@@ -200,7 +200,7 @@ fun AexperienceScreen(
                     onPickAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
                 )
 
-                NotificationsAndTimerGlassCard(
+                NotificationsGlassCard(
                     state = state,
                     onSendNotification = viewModel::sendLiveNotification,
                     onDismissNotification = viewModel::dismissNotification,
@@ -210,14 +210,13 @@ fun AexperienceScreen(
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     },
-                    onToggleTimer = viewModel::toggleTimer,
-                    onResetTimer = viewModel::resetTimer,
                 )
 
                 VolumeBezelGlassCard(
                     state = state,
                     onBezelPress = viewModel::onBezelTriggerPress,
                     onBezelRelease = viewModel::onBezelTriggerRelease,
+                    onSelectStream = viewModel::selectVolumeStream,
                     onStartLocate = { viewModel.setLocatingVolumeButton(true) },
                     onSideChange = viewModel::updateVolumeBezelSide,
                     onVerticalFractionChange = viewModel::updateVolumeBezelVerticalFraction,
@@ -266,7 +265,27 @@ fun AexperienceScreen(
                 onPreviousTrack = viewModel::previousTrack,
                 onSeekAudio = viewModel::seekAudio,
                 onDismissNotification = viewModel::dismissNotification,
-                onToggleTimer = viewModel::toggleTimer,
+                onRefreshWeather = viewModel::refreshWeather,
+                onTurnOffFlashlight = viewModel::turnOffFlashlight,
+                onOpenNavigation = viewModel::openNavigation,
+                onHideNavigation = viewModel::hideNavigation,
+                onTriggerNavigationAction = viewModel::triggerNavigationAction,
+                onTriggerClockAction = viewModel::triggerClockAction,
+                onOpenClockEntry = viewModel::openClockEntry,
+                onHideClockEntry = viewModel::hideClockEntry,
+                onHideCompactItem = viewModel::hideCompactNotchItem,
+                onCycleNotification = viewModel::cycleNotification,
+                onStartReply = viewModel::startReply,
+                onCancelReply = viewModel::cancelReply,
+                onSendReply = viewModel::sendNotificationReply,
+                onHideLiveActivity = viewModel::hideLiveActivity,
+                onOpenLiveActivity = viewModel::openLiveActivity,
+                onTriggerLiveActivityAction = viewModel::triggerLiveActivityAction,
+                onDismissHardwareBanner = viewModel::dismissHardwareBanner,
+                onOpenNotification = viewModel::openNotification,
+                onTriggerNotificationAction = viewModel::triggerNotificationAction,
+                onSelectVolumeStream = viewModel::selectVolumeStream,
+                onSetStreamVolume = viewModel::setStreamVolumeFraction,
             )
         }
     }
@@ -453,7 +472,7 @@ private fun HeaderGlassStrip(state: AexperienceUiState) {
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(
-                text = "VOL ${state.volume.percent}%",
+                text = "${state.volume.activeStream.shortLabel.uppercase()} ${state.volume.percent}%",
                 style = MaterialTheme.typography.labelMedium,
                 color = TextPrimary,
             )
@@ -471,7 +490,8 @@ private fun MusicGlassCard(
     onPickAudio: () -> Unit,
 ) {
     val track = state.music.currentTrack
-    val accent = Color(track.accentHex)
+    val hasTrack = track != null
+    val accent = track?.let { Color(it.accentHex) } ?: GlacialCyan
 
     BlurredGlassCard(
         accentGlow = accent,
@@ -517,19 +537,21 @@ private fun MusicGlassCard(
                             color = accent,
                         )
                         Text(
-                            text = track.title,
+                            text = track?.title ?: stringResource(R.string.notch_nothing_here),
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = track.artist,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        if (track != null) {
+                            Text(
+                                text = track.artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
@@ -558,77 +580,79 @@ private fun MusicGlassCard(
                 }
             }
 
-            Slider(
-                value = state.music.progressFraction,
-                onValueChange = onSeek,
-                colors = SliderDefaults.colors(
-                    thumbColor = TextPrimary,
-                    activeTrackColor = accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.16f),
-                ),
-            )
+            if (hasTrack) {
+                Slider(
+                    value = state.music.progressFraction,
+                    onValueChange = onSeek,
+                    colors = SliderDefaults.colors(
+                        thumbColor = TextPrimary,
+                        activeTrackColor = accent,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                    ),
+                )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onPreviousTrack,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("card_prev_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = stringResource(R.string.cd_previous_track),
-                        tint = TextPrimary,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    accent.copy(alpha = 0.55f),
-                                    Color.White.copy(alpha = 0.22f),
-                                ),
-                            ),
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
-                        onClick = onTogglePlayPause,
+                        onClick = onPreviousTrack,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("card_play_pause_button"),
+                            .minimumInteractiveComponentSize()
+                            .testTag("card_prev_button"),
                     ) {
                         Icon(
-                            imageVector = if (state.music.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = stringResource(R.string.cd_play_pause),
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = stringResource(R.string.cd_previous_track),
                             tint = TextPrimary,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(28.dp),
                         )
                     }
-                }
 
-                IconButton(
-                    onClick = onNextTrack,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("card_next_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = stringResource(R.string.cd_next_track),
-                        tint = TextPrimary,
-                        modifier = Modifier.size(28.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        accent.copy(alpha = 0.55f),
+                                        Color.White.copy(alpha = 0.22f),
+                                    ),
+                                ),
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        IconButton(
+                            onClick = onTogglePlayPause,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("card_play_pause_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (state.music.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.cd_play_pause),
+                                tint = TextPrimary,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onNextTrack,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("card_next_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = stringResource(R.string.cd_next_track),
+                            tint = TextPrimary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                 }
             }
         }
@@ -636,14 +660,12 @@ private fun MusicGlassCard(
 }
 
 @Composable
-private fun NotificationsAndTimerGlassCard(
+private fun NotificationsGlassCard(
     state: AexperienceUiState,
     onSendNotification: (NotchNotificationKind) -> Unit,
     onDismissNotification: (Int) -> Unit,
     onClearAll: () -> Unit,
     onRequestNotifPermission: () -> Unit,
-    onToggleTimer: () -> Unit,
-    onResetTimer: () -> Unit,
 ) {
     BlurredGlassCard(
         accentGlow = AmberAlert,
@@ -739,52 +761,6 @@ private fun NotificationsAndTimerGlassCard(
                         Text("Call", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                     }
                 }
-
-                BlurredGlassPill(
-                    onClick = onToggleTimer,
-                    selected = state.timer.isRunning,
-                    accentColor = GlacialCyan,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("toggle_timer_button"),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Timer,
-                            contentDescription = stringResource(R.string.cd_timer_toggle),
-                            tint = GlacialCyan,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (state.timer.elapsedSeconds > 0) state.timer.formatted else "Timer",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary,
-                        )
-                    }
-                }
-            }
-
-            if (state.timer.elapsedSeconds > 0 && !state.timer.isRunning) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    BlurredGlassPill(
-                        onClick = onResetTimer,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "Reset Timer",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                        )
-                    }
-                }
             }
 
             if (state.notifications.isEmpty()) {
@@ -875,6 +851,7 @@ private fun VolumeBezelGlassCard(
     state: AexperienceUiState,
     onBezelPress: (BezelVolumeButton) -> Unit,
     onBezelRelease: () -> Unit,
+    onSelectStream: (VolumeStreamKind) -> Unit,
     onStartLocate: () -> Unit,
     onSideChange: (Boolean) -> Unit,
     onVerticalFractionChange: (Float) -> Unit,
@@ -924,6 +901,33 @@ private fun VolumeBezelGlassCard(
                             text = stringResource(R.string.action_find_volume_on_screen),
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
+                        )
+                    }
+                }
+            }
+
+            // Stream selector (Media, Ring, Notification, Alarm, Call)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                VolumeStreamKind.entries.forEach { kind ->
+                    val selected = state.volume.activeStream == kind
+                    BlurredGlassPill(
+                        selected = selected,
+                        accentColor = Color.White,
+                        onClick = { onSelectStream(kind) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("stream_select_${kind.name.lowercase()}"),
+                    ) {
+                        Text(
+                            text = kind.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) TextPrimary else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
