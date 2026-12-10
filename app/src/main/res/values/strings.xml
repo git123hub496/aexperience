@@ -66,4 +66,6 @@
     <string name="weather_unpinned">Weather · Unpinned</string>
     <string name="inner_screen_notch_on">Inner screen · Notch on</string>
     <string name="inner_screen_notch_off">Inner screen · Notch off</string>
+    <string name="blur_on">Blur · On</string>
+    <string name="blur_off">Blur · Off</string>
 </resources>

@@ -25,6 +25,7 @@ data class AexperienceConfig(
     val powerBezelVerticalFraction: Float = DeviceButtonLocator.detectProfile().powerVerticalFraction,
     val bezelStretchIntensity: Float = 1.15f,
     val weatherPinned: Boolean = true,
+    val blurNotch: Boolean = false,
     val hideNotchOnInnerScreen: Boolean = false,
     val detectedDeviceLabel: String = DeviceButtonLocator.detectProfile().deviceLabel,
 )
@@ -43,6 +44,7 @@ class AexperiencePreferencesRepository(private val context: Context) {
         val POWER_BEZEL_VERTICAL_FRACTION = floatPreferencesKey("power_bezel_vertical_fraction")
         val BEZEL_STRETCH_INTENSITY = floatPreferencesKey("bezel_stretch_intensity")
         val WEATHER_PINNED = booleanPreferencesKey("weather_pinned")
+        val BLUR_NOTCH = booleanPreferencesKey("blur_notch")
         val HIDE_NOTCH_INNER_SCREEN = booleanPreferencesKey("hide_notch_inner_screen")
     }
 
@@ -59,6 +61,7 @@ class AexperiencePreferencesRepository(private val context: Context) {
                 ?: profile.powerVerticalFraction,
             bezelStretchIntensity = prefs[Keys.BEZEL_STRETCH_INTENSITY] ?: 1.15f,
             weatherPinned = prefs[Keys.WEATHER_PINNED] ?: true,
+            blurNotch = prefs[Keys.BLUR_NOTCH] ?: false,
             hideNotchOnInnerScreen = prefs[Keys.HIDE_NOTCH_INNER_SCREEN] ?: false,
             detectedDeviceLabel = profile.deviceLabel,
         )
@@ -110,6 +113,10 @@ class AexperiencePreferencesRepository(private val context: Context) {
         context.aexperienceDataStore.edit {
             it[Keys.BEZEL_STRETCH_INTENSITY] = intensity.coerceIn(0.6f, 1.6f)
         }
+    }
+
+    suspend fun updateBlurNotch(blur: Boolean) {
+        context.aexperienceDataStore.edit { it[Keys.BLUR_NOTCH] = blur }
     }
 
     suspend fun updateWeatherPinned(pinned: Boolean) {

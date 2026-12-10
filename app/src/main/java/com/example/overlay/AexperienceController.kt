@@ -786,6 +786,10 @@ class AexperienceController private constructor(private val appContext: Context)
         if (pinned) refreshWeatherIfPinned(force = false)
     }
 
+    fun setBlurNotch(blur: Boolean) {
+        scope.launch { prefsRepo.updateBlurNotch(blur) }
+    }
+
     fun setHideNotchOnInnerScreen(hide: Boolean) {
         scope.launch { prefsRepo.updateHideNotchOnInnerScreen(hide) }
     }

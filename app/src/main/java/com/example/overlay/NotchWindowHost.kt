@@ -263,6 +263,27 @@ class NotchWindowHost<T>(
                         density = density,
                     )
 
+                    // Real see-through blur of whatever is behind the notch (Android 12+).
+                    val blurWindow = state.config.blurNotch && state.isNotchExpanded
+                    LaunchedEffect(blurWindow) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            @Suppress("DEPRECATION")
+                            val blurFlag = WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                            if (blurWindow && windowManager.isCrossWindowBlurEnabled) {
+                                params.flags = params.flags or blurFlag
+                                params.blurBehindRadius = 48
+                            } else {
+                                params.flags = params.flags and blurFlag.inv()
+                                params.blurBehindRadius = 0
+                            }
+                            runCatching {
+                                if (container.isAttachedToWindow) {
+                                    windowManager.updateViewLayout(container, params)
+                                }
+                            }
+                        }
+                    }
+
                     val isReplying = state.replyingNotificationId != null && state.isNotchExpanded
                     LaunchedEffect(
                         placement.gravity,

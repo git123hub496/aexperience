@@ -107,6 +107,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -192,6 +194,14 @@ private val LowBatteryYellow = Color(0xFFFFEA00)
 private val LowBatteryGradientColors = listOf(LowBatteryOrange, LowBatteryAmber, LowBatteryYellow)
 private val LowBatteryGradientBrush = Brush.horizontalGradient(LowBatteryGradientColors)
 private val NotchGray = Color(0xFF8E8E93)
+
+/** True while the expanded notch is in frosted (blur) mode, so inner cards turn see-through too. */
+private object NotchFrostState {
+    var frosted by mutableStateOf(false)
+}
+
+private fun cardFill(base: Color): Color =
+    if (NotchFrostState.frosted) base.copy(alpha = 0.42f) else base
 
 enum class NotchEdge {
     TOP,
@@ -769,6 +779,14 @@ fun CameraNotchPill(
     onOpenApp: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    // Black by default; when "Blur" is on, the expanded notch turns into frosted glass.
+    val frosted = state.config.blurNotch && state.isNotchExpanded
+    SideEffect { NotchFrostState.frosted = frosted }
+    val pillFill by animateColorAsState(
+        targetValue = if (frosted) Color(0xFF14151A).copy(alpha = 0.55f) else NotchPureBlack,
+        animationSpec = tween(260),
+        label = "notch_pill_fill",
+    )
     val haptics = LocalHapticFeedback.current
     val notchShape = RoundedCornerShape(cornerDp)
     val geminiActive = state.gemini.isActive
@@ -1111,7 +1129,7 @@ fun CameraNotchPill(
                     }
                 }
                 .clip(notchShape)
-                .background(NotchPureBlack)
+                .background(pillFill)
                 .border(
                     width = borderWidth,
                     brush = borderBrush,
@@ -2099,7 +2117,7 @@ private fun ExpandedNotchContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF11131A))
+                    .background(cardFill(Color(0xFF11131A)))
                     .border(
                         width = 0.9.dp,
                         brush = Brush.horizontalGradient(listOf(GeminiBlue, GeminiViolet, GeminiCyan)),
@@ -2328,7 +2346,7 @@ private fun ExpandedFlashlightCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color(0xFF16130B))
+            .background(cardFill(Color(0xFF16130B)))
             .border(0.85.dp, AmberAlert.copy(alpha = 0.45f), shape)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2405,7 +2423,7 @@ private fun ExpandedNavigationCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color(0xFF10161D))
+            .background(cardFill(Color(0xFF10161D)))
             .border(0.85.dp, accent.copy(alpha = 0.45f), shape)
             .then(if (nav.canOpen) Modifier.clickable(onClick = onOpen) else Modifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -2502,7 +2520,7 @@ private fun ExpandedLowBatteryCard(levelPercent: Int) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color(0xFF14110B))
+            .background(cardFill(Color(0xFF14110B)))
             .border(0.9.dp, LowBatteryGradientBrush, shape)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2561,7 +2579,7 @@ private fun ExpandedLiveActivityCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color(0xFF141416))
+            .background(cardFill(Color(0xFF141416)))
             .border(0.75.dp, accent.copy(alpha = 0.35f), shape)
             .then(if (item.canOpen) Modifier.clickable(onClick = onOpen) else Modifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -2677,7 +2695,7 @@ private fun ExpandedVolumeStreamsCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF141416))
+            .background(cardFill(Color(0xFF141416)))
             .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2830,7 +2848,7 @@ private fun ExpandedNotificationCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF141416))
+            .background(cardFill(Color(0xFF141416)))
             .border(0.75.dp, borderColor, RoundedCornerShape(14.dp))
             .then(if (notif.canOpen && !isReplying) Modifier.clickable(onClick = onOpen) else Modifier)
             .padding(start = 10.dp, top = 7.dp, bottom = 7.dp, end = 6.dp),
@@ -2912,7 +2930,7 @@ private fun ExpandedNotificationCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0A0A0C))
+                    .background(cardFill(Color(0xFF0A0A0C)))
                     .border(0.75.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3061,7 +3079,7 @@ private fun ExpandedClockCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF141416))
+            .background(cardFill(Color(0xFF141416)))
             .border(0.75.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
             .then(if (entry.canOpen) Modifier.clickable(onClick = onOpenEntry) else Modifier)
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -3227,7 +3245,7 @@ private fun ExpandedWeatherRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color(0xFF141416))
+            .background(cardFill(Color(0xFF141416)))
             .border(0.75.dp, Color.White.copy(alpha = 0.14f), shape)
             .clickable(onClick = onRefreshWeather)
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -3313,7 +3331,7 @@ private fun NotchProgressBar(
                 .fillMaxWidth()
                 .height(5.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFF3A3A3C)),
+                .background(cardFill(Color(0xFF3A3A3C))),
         )
         Box(
             modifier = Modifier

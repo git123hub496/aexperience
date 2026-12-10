@@ -348,6 +348,7 @@ class AexperienceViewModel(application: Application) : AndroidViewModel(applicat
     fun updateBezelStretchIntensity(intensity: Float) = controller.updateBezelStretchIntensity(intensity)
     fun resetAlignmentDefaults() = controller.resetAlignmentDefaults()
     fun setWeatherPinned(pinned: Boolean) = controller.setWeatherPinned(pinned)
+    fun setBlurNotch(blur: Boolean) = controller.setBlurNotch(blur)
     fun setHideNotchOnInnerScreen(hide: Boolean) = controller.setHideNotchOnInnerScreen(hide)
     val isFoldableDevice: Boolean get() = controller.isFoldableDevice
 }

@@ -195,6 +195,7 @@ fun AexperienceScreen(
                     state = state,
                     isFoldable = viewModel.isFoldableDevice,
                     onWeatherPinnedChange = viewModel::setWeatherPinned,
+                    onBlurChange = viewModel::setBlurNotch,
                     onHideInnerScreenChange = viewModel::setHideNotchOnInnerScreen,
                 )
 
@@ -317,6 +318,7 @@ private fun NotchOptionsGlassCard(
     state: AexperienceUiState,
     isFoldable: Boolean,
     onWeatherPinnedChange: (Boolean) -> Unit,
+    onBlurChange: (Boolean) -> Unit,
     onHideInnerScreenChange: (Boolean) -> Unit,
 ) {
     BlurredGlassCard(
@@ -349,27 +351,41 @@ private fun NotchOptionsGlassCard(
                         color = TextPrimary,
                     )
                 }
-                if (isFoldable) {
-                    BlurredGlassPill(
-                        onClick = { onHideInnerScreenChange(!state.config.hideNotchOnInnerScreen) },
-                        selected = state.config.hideNotchOnInnerScreen,
-                        accentColor = Color.White,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("hide_inner_screen_toggle"),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (state.config.hideNotchOnInnerScreen) {
-                                    R.string.inner_screen_notch_off
-                                } else {
-                                    R.string.inner_screen_notch_on
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary,
-                        )
-                    }
+                BlurredGlassPill(
+                    onClick = { onBlurChange(!state.config.blurNotch) },
+                    selected = state.config.blurNotch,
+                    accentColor = Color.White,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("blur_toggle"),
+                ) {
+                    Text(
+                        text = stringResource(if (state.config.blurNotch) R.string.blur_on else R.string.blur_off),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
+            }
+            if (isFoldable) {
+                BlurredGlassPill(
+                    onClick = { onHideInnerScreenChange(!state.config.hideNotchOnInnerScreen) },
+                    selected = state.config.hideNotchOnInnerScreen,
+                    accentColor = Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hide_inner_screen_toggle"),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (state.config.hideNotchOnInnerScreen) {
+                                R.string.inner_screen_notch_off
+                            } else {
+                                R.string.inner_screen_notch_on
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
                 }
             }
         }
